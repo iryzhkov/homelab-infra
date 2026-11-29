@@ -28,9 +28,13 @@ LAN can read, overwrite and hide saved diagrams. The safeguards are:
   revision is in the hourly snapshot.
 - The server instructions tell agents never to put secrets in a diagram.
 
-The edge reaches the ports through the UniFi port groups
-`traefik-homelab-ports` and `traefik-normandy-ports`. Both groups need TCP 8094
-and 8180. These groups are managed in UniFi, outside Ansible.
+The edge reaches the ports through the UniFi port group `traefik-homelab-ports`
+(7ba14ba7-6dc0-4efe-ba5a-64287f2ffe1b), which is managed in UniFi, outside
+Ansible. TCP 8094 and 8180 were appended to it on 2026-11-28; readback showed no
+other member changed. Rollback removes only those two. Like the other Swarm
+stacks, `traefik-normandy-ports` does not carry these ports. Traefik's normandy
+backends therefore stay marked down, and requests reach the tasks through
+homelab's routing mesh.
 
 ## Deploy
 
