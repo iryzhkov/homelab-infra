@@ -1,0 +1,22 @@
+---
+# PlantUML and the uml-mcp server for the agent fleet (docs/uml.md).
+# Unauthenticated by design, so both routes are LAN-only.
+swarm_stacks_uml:
+  - name: uml
+    pin: homelab
+    prepare_tasks: swarm-prepare.yml
+    routes:
+      - host: uml.ryzhkov.dev
+        port: 8094
+        lan_only: true
+        health_check:
+          path: /favicon.ico
+      - host: mcp-uml.ryzhkov.dev
+        port: 8180
+        lan_only: true
+        health_check:
+          path: /healthz
+    snapshot:
+      class: sqlite
+      sqlite:
+        - { name: uml, path: /srv/swarm/uml/data/diagrams.sqlite3, keep: 48 }

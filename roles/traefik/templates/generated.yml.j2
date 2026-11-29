@@ -25,6 +25,10 @@
                   Authentik. playbooks/authentik.yml creates the matching
                   proxy provider and application, and refuses a route whose
                   access is not declared in playbooks/vars/authentik.yml.
+    lan_only      true adds a negated Cf-Ray match, so the Cloudflare Tunnel
+                  connectors (LAN peers) cannot reach the route even if a
+                  public hostname were added by mistake. For unauthenticated
+                  services.
     health_check  a mapping with path, and optionally interval and timeout, or
                   false for no health check at all. Defaults to
                   traefik_health_check. This is not cosmetic: Traefik counts a
@@ -123,7 +127,7 @@ http:
     {{ route.name }}-router:
       entryPoints:
         - {{ traefik_entrypoint }}
-      rule: "Host(`{{ route.host }}`){% if route.path_prefix is defined %} && PathPrefix(`{{ route.path_prefix }}`){% endif %}"
+      rule: "Host(`{{ route.host }}`){% if route.path_prefix is defined %} && PathPrefix(`{{ route.path_prefix }}`){% endif %}{% if route.lan_only | default(false) %} && !HeaderRegexp(`Cf-Ray`, `.*`){% endif %}"
 {% if route.priority is defined %}
       priority: {{ route.priority }}
 {% endif %}

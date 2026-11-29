@@ -1,0 +1,76 @@
+# PlantUML diagrams for the agent fleet (docs/uml.md). Deployed by
+# playbooks/swarm.yml from inventory/group_vars/swarm/stacks-uml.yml.
+#
+# Two services on the stack's own overlay network:
+# - plantuml: the upstream PlantUML server and web editor, stateless,
+#   https://uml.ryzhkov.dev through the routing mesh on 8094;
+# - mcp: uml-mcp (github.com/iryzhkov/uml-mcp), the streamable-HTTP MCP
+#   endpoint and saved-diagram pages at https://mcp-uml.ryzhkov.dev on 8180.
+#   It renders through http://plantuml:8080 and keeps its SQLite database in
+#   ${SWARM_STATE_ROOT}/uml/data on the node labelled pin.uml.
+#
+# Both routes are LAN-only and unauthenticated by design. An update is an
+# edit of a digest here and a redeploy.
+services:
+  plantuml:
+    # Docker Hub plantuml/plantuml-server:jetty, v1.2026.10, built 2026-11-11.
+    image: plantuml/plantuml-server:jetty@sha256:3719f4a9b0b061f1aa42d14d130388f831954ca65685d521b6c5b72301e993e6
+    ports:
+      - "8094:8080"
+    environment:
+      # Upstream default is 4096 pixels; agents draw large system diagrams.
+      PLANTUML_LIMIT_SIZE: "8192"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/favicon.ico"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.gpu == intel
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 256M
+      restart_policy:
+        condition: any
+        delay: 5s
+      # No mount, so the new task can start before the old one stops.
+      update_config:
+        order: start-first
+
+  mcp:
+    # Built on homelab from iryzhkov/uml-mcp cfdffca0b8c1a520d00cbeb30d9e59476fc8677e
+    # (docs/uml.md, "Updating"). Rollback: the previous digest from git history.
+    image: git.ryzhkov.dev/igor/uml-mcp:cfdffca0b8c1a520d00cbeb30d9e59476fc8677e@sha256:9ba06a41fb5ceb10303de7ee57459d518d95b31ab1d21f1f3c34d97f78c1223d
+    ports:
+      - "8180:8080"
+    environment:
+      UML_MCP_PLANTUML_URL: http://plantuml:8080
+      UML_MCP_PUBLIC_URL: https://mcp-uml.ryzhkov.dev
+      UML_MCP_PLANTUML_PUBLIC_URL: https://uml.ryzhkov.dev
+    volumes:
+      - type: bind
+        source: ${SWARM_STATE_ROOT}/uml/data
+        target: /data
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.pin.uml == true
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 64M
+      update_config:
+        order: stop-first
+      rollback_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
