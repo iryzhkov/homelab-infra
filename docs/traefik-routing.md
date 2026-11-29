@@ -36,6 +36,7 @@ Fields a route may carry beyond `host` and `port`:
 | `middlewares` | list of middleware names |
 | `sso` | `forward` to put the route behind Authentik; see below |
 | `health_check` | `{path, interval, timeout}`, or `false` for none |
+| `lan_only` | `true` adds `!HeaderRegexp(\`Cf-Ray\`, \`.*\`)` so the tunnel connectors cannot reach it; for unauthenticated services |
 | `url` | full backend URL, for a route that cannot reach its stack the ordinary way |
 
 `traefik_static_routes` in `inventory/group_vars/all.yml` covers backends that

@@ -1,0 +1,50 @@
+---
+# Prepare only this stack's state. Follow an existing pin after a move.
+- name: UML | find its pinned node
+  ansible.builtin.command:
+    argv: [docker, node, ls, -q, --filter, "node.label=pin.uml=true"]
+  register: uml_pinned
+  changed_when: false
+  check_mode: false
+
+- name: UML | read the pinned inventory name
+  ansible.builtin.command:
+    argv: [docker, node, inspect, --format, "{{ uml_host_format }}", "{{ uml_pinned.stdout_lines[0] }}"]
+  vars:
+    uml_host_format: !unsafe '{{index .Spec.Labels "host"}}'
+  register: uml_pin_host
+  changed_when: false
+  check_mode: false
+  when: uml_pinned.stdout_lines | length == 1
+
+- name: UML | remember where the state lives
+  ansible.builtin.set_fact:
+    uml_node: >-
+      {{ (uml_pin_host.stdout | trim)
+         if uml_pinned.stdout_lines | length == 1 else swarm_stack.pin }}
+
+- name: UML | create its state directories
+  ansible.builtin.file:
+    path: "{{ swarm_state_root }}/uml/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "", owner: root, group: root, mode: "0755" }
+    # uml-mcp runs as UID/GID 10001 (its Dockerfile).
+    - { path: data, owner: "10001", group: "10001", mode: "0700" }
+  loop_control:
+    label: "{{ item.path | default('root', true) }}"
+  delegate_to: "{{ uml_node }}"
+  become: true
+
+- name: UML | mark the owner for the snapshot job
+  ansible.builtin.copy:
+    content: "{{ uml_node }}\n"
+    dest: "{{ swarm_state_root }}/uml/.swarm-owner"
+    owner: root
+    group: root
+    mode: "0644"
+  delegate_to: "{{ uml_node }}"
+  become: true
