@@ -20,6 +20,10 @@ services:
     environment:
       # Upstream default is 4096 pixels; agents draw large system diagrams.
       PLANTUML_LIMIT_SIZE: "8192"
+      # The standard library (!include <C4/...>) and !theme still work, but
+      # URL and file includes are refused, so this unauthenticated service
+      # cannot be used to make homelab fetch arbitrary addresses.
+      PLANTUML_SECURITY_PROFILE: SANDBOX
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/favicon.ico"]
       interval: 30s
@@ -44,9 +48,9 @@ services:
         order: start-first
 
   mcp:
-    # Built on homelab from iryzhkov/uml-mcp cfdffca0b8c1a520d00cbeb30d9e59476fc8677e
+    # Built on homelab from iryzhkov/uml-mcp 54554e868f974d1fc337392baff4f940331e743d
     # (docs/uml.md, "Updating"). Rollback: the previous digest from git history.
-    image: git.ryzhkov.dev/igor/uml-mcp:cfdffca0b8c1a520d00cbeb30d9e59476fc8677e@sha256:9ba06a41fb5ceb10303de7ee57459d518d95b31ab1d21f1f3c34d97f78c1223d
+    image: git.ryzhkov.dev/igor/uml-mcp:54554e868f974d1fc337392baff4f940331e743d@sha256:7ac07606953c537fc1a293511db16d0c1626accb24bad285759e418b5dae1474
     ports:
       - "8180:8080"
     environment:

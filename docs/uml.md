@@ -27,6 +27,13 @@ LAN can read, overwrite and hide saved diagrams. The safeguards are:
 - uml-mcp never deletes a revision. Delete only hides a diagram. Every
   revision is in the hourly snapshot.
 - The server instructions tell agents never to put secrets in a diagram.
+- PlantUML runs with `PLANTUML_SECURITY_PROFILE=SANDBOX`. The standard library
+  and `!theme` still work, but URL and file includes are refused, so the server
+  is not an open fetch proxy on homelab. Shared fragments use uml-mcp's
+  `!include_saved` instead.
+- uml-mcp limits one render to 64 includes and 1 MiB of expanded source. Pages
+  and served diagrams carry a restrictive Content-Security-Policy and `nosniff`,
+  because this host is same-site with the Authentik-protected services.
 
 The edge reaches the ports through the UniFi port group `traefik-homelab-ports`
 (7ba14ba7-6dc0-4efe-ba5a-64287f2ffe1b), which is managed in UniFi, outside
