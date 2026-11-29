@@ -48,9 +48,9 @@ services:
         order: start-first
 
   mcp:
-    # Built on homelab from iryzhkov/uml-mcp 54554e868f974d1fc337392baff4f940331e743d
+    # Built on homelab from iryzhkov/uml-mcp da30c7a6adf9a4a2777d959571083692592720ae
     # (docs/uml.md, "Updating"). Rollback: the previous digest from git history.
-    image: git.ryzhkov.dev/igor/uml-mcp:54554e868f974d1fc337392baff4f940331e743d@sha256:7ac07606953c537fc1a293511db16d0c1626accb24bad285759e418b5dae1474
+    image: git.ryzhkov.dev/igor/uml-mcp:da30c7a6adf9a4a2777d959571083692592720ae@sha256:0233190d88e65f4ef59deb3da61176fe04cefc3e48dee880fb68fcda92bfa419
     ports:
       - "8180:8080"
     environment:
