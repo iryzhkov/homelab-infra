@@ -28,14 +28,30 @@
 # laptop still reaches its own server through a loopback proxy on
 # http://localhost:7391 rather than this route, to avoid a round trip out to
 # this host and back to itself.
+#
+# Every router forces X-Forwarded-Proto to https (added 2026-12-02). Traefik
+# sends "wss" on a WebSocket upgrade over TLS, and T3 0.1.13 only maps
+# "https" back to the public URL, so it rebuilt the socket URL as http://...
+# and rejected the mobile app's DPoP proof, which is signed for https://...,
+# with url_mismatch. Pairing over HTTP succeeded, but the socket never
+# connected. Every request reaching these routers arrived over TLS, so the
+# override states the truth.
 
 http:
+  middlewares:
+    t3-forwarded-https:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+
   routers:
     t3-laptop-router:
       entryPoints:
         - websecure
       rule: "Host(`t3-laptop.ryzhkov.dev`)"
       service: t3-laptop-service
+      middlewares:
+        - t3-forwarded-https
 {% include 'router-tls.j2' %}
 
     t3-gaming-pc-router:
@@ -43,6 +59,8 @@ http:
         - websecure
       rule: "Host(`t3-gaming-pc.ryzhkov.dev`)"
       service: t3-gaming-pc-service
+      middlewares:
+        - t3-forwarded-https
 {% include 'router-tls.j2' %}
 {# The agent VMs (agent_workers, VLAN 130), added by hand on the edges on
    2026-10-06 and adopted here on 2026-10-12. Their addresses come from the
@@ -54,6 +72,8 @@ http:
         - websecure
       rule: "Host(`t3-{{ agent }}.ryzhkov.dev`)"
       service: t3-{{ agent }}-service
+      middlewares:
+        - t3-forwarded-https
 {% include 'router-tls.j2' %}
 {% endfor %}
 
