@@ -176,6 +176,11 @@ loki.source.api "toolfeedback" {
     server_read_timeout = "10s"
     server_write_timeout = "10s"
   }
+  // Without this block Alloy also serves gRPC pushes on a random port on every interface.
+  grpc {
+    listen_address = "127.0.0.1"
+    listen_port = 12348
+  }
   use_incoming_timestamp = true
   max_send_message_size = "4MiB"
   relabel_rules = loki.relabel.toolfeedback.rules
