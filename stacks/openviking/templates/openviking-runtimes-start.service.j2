@@ -1,0 +1,15 @@
+[Unit]
+Description=Start OpenViking runtimes once this Swarm manager is unlocked
+After=docker.service
+PartOf=docker.service
+
+[Service]
+# Not a oneshot: the unlock can be hours away and must not hold up the boot.
+Type=exec
+ExecStart=/usr/local/sbin/openviking-runtimes-start {{ ov_runtime_containers | join(' ') }}
+Restart=on-failure
+RestartSec=60
+
+[Install]
+# Runs after every daemon start, so a Docker upgrade is covered as well as a reboot.
+WantedBy=docker.service

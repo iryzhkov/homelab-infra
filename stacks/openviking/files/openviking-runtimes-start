@@ -1,0 +1,47 @@
+#!/bin/sh
+# Start Compose runtimes that could not join the Swarm overlay at daemon start.
+#
+# Autolock leaves a restarted manager locked. Docker tries its Compose containers
+# once, the overlay attachment fails with "invalid cluster node while attaching to
+# network", and the restart policy never tries again. This waits for the unlock,
+# however long it takes, and then starts them.
+#
+# Only a container whose last start failed is started. One that was stopped on
+# purpose has no recorded start error and stays stopped.
+set -u
+
+interval=${OPENVIKING_START_INTERVAL:-5}
+attempts=${OPENVIKING_START_ATTEMPTS:-30}
+
+[ "$#" -gt 0 ] || { echo "usage: openviking-runtimes-start CONTAINER..." >&2; exit 2; }
+
+until [ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = active ]; do
+    sleep "$interval"
+done
+
+start_failed_container() {
+    tries=0
+    while :; do
+        if ! state=$(docker inspect --type container --format '{{.State.Running}} {{.State.Error}}' "$1" 2>/dev/null); then
+            echo "$1: no such container, skipped"
+            return 0
+        fi
+        case $state in
+            "true "*) echo "$1: running"; return 0 ;;
+            "false ") echo "$1: stopped without a start error, left alone"; return 0 ;;
+        esac
+        if docker start "$1" >/dev/null; then
+            echo "$1: started after a failed start (${state#false })"
+            return 0
+        fi
+        tries=$((tries + 1))
+        [ "$tries" -lt "$attempts" ] || { echo "$1: still failing after $tries attempts" >&2; return 1; }
+        sleep "$interval"
+    done
+}
+
+result=0
+for container in "$@"; do
+    start_failed_container "$container" || result=1
+done
+exit "$result"

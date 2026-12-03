@@ -1,0 +1,34 @@
+---
+# Compose runtimes on the provider overlay fail to start while the manager is
+# locked. Install the unit that starts them after the unlock, on their own hosts.
+- name: Install the runtime starter
+  ansible.builtin.copy:
+    src: "{{ swarm_stack_src }}/files/openviking-runtimes-start"
+    dest: /usr/local/sbin/openviking-runtimes-start
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  register: ov_runtimes_start_script
+
+- name: Install the runtime starter unit
+  ansible.builtin.template:
+    src: "{{ swarm_stack_src }}/templates/openviking-runtimes-start.service.j2"
+    dest: /etc/systemd/system/openviking-runtimes-start.service
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: ov_runtimes_start_unit
+
+# The unit exits once the runtimes are up, so "started" runs it every time. That is
+# harmless: it starts only containers whose last start failed.
+- name: Enable the runtime starter and run it now
+  ansible.builtin.systemd_service:
+    name: openviking-runtimes-start.service
+    daemon_reload: true
+    enabled: true
+    state: started
+  become: true
+  changed_when: ov_runtimes_start_script is changed or ov_runtimes_start_unit is changed
+  when: not ansible_check_mode

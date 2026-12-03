@@ -2,7 +2,8 @@
 # Isolated UDP1514 restriction. No global firewall policy or other port changes.
 set -eu
 # Atomic chain refresh; --noflush preserves every unrelated chain/rule.
-/usr/sbin/iptables-restore --noflush <<'RULES'
+# --wait: the guest log firewall unit takes the same lock at the same moment at boot.
+/usr/sbin/iptables-restore --wait 10 --noflush <<'RULES'
 *filter
 :OBS-SYSLOG - [0:0]
 -F OBS-SYSLOG
@@ -11,6 +12,6 @@ set -eu
 -A OBS-SYSLOG -j DROP
 COMMIT
 RULES
-if ! /usr/sbin/iptables -C INPUT -p udp --dport {{ observability_syslog_port }} -j OBS-SYSLOG 2>/dev/null; then
-    /usr/sbin/iptables -I INPUT 1 -p udp --dport {{ observability_syslog_port }} -j OBS-SYSLOG
+if ! /usr/sbin/iptables --wait 10 -C INPUT -p udp --dport {{ observability_syslog_port }} -j OBS-SYSLOG 2>/dev/null; then
+    /usr/sbin/iptables --wait 10 -I INPUT 1 -p udp --dport {{ observability_syslog_port }} -j OBS-SYSLOG
 fi
