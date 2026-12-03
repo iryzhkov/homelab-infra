@@ -42,6 +42,10 @@ authentik_app_access:
     groups: [family]
   rss:
     groups: [family]
+  # Can start prints and heaters on the Bambu printer (docs/pancake.md).
+  slicer:
+    title: Slicer
+    users: [igor]
   vaultwarden:
     groups: [family]
 

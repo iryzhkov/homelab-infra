@@ -1,0 +1,50 @@
+---
+# Prepare only this stack's state. Follow an existing pin after a move.
+- name: Pancake | find its pinned node
+  ansible.builtin.command:
+    argv: [docker, node, ls, -q, --filter, "node.label=pin.pancake=true"]
+  register: pancake_pinned
+  changed_when: false
+  check_mode: false
+
+- name: Pancake | read the pinned inventory name
+  ansible.builtin.command:
+    argv: [docker, node, inspect, --format, "{{ pancake_host_format }}", "{{ pancake_pinned.stdout_lines[0] }}"]
+  vars:
+    pancake_host_format: !unsafe '{{index .Spec.Labels "host"}}'
+  register: pancake_pin_host
+  changed_when: false
+  check_mode: false
+  when: pancake_pinned.stdout_lines | length == 1
+
+- name: Pancake | remember where the state lives
+  ansible.builtin.set_fact:
+    pancake_node: >-
+      {{ (pancake_pin_host.stdout | trim)
+         if pancake_pinned.stdout_lines | length == 1 else swarm_stack.pin }}
+
+- name: Pancake | create its state directories
+  ansible.builtin.file:
+    path: "{{ swarm_state_root }}/pancake/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "", owner: root, group: root, mode: "0755" }
+    # The image's nonroot user.
+    - { path: data, owner: "65532", group: "65532", mode: "0700" }
+  loop_control:
+    label: "{{ item.path | default('root', true) }}"
+  delegate_to: "{{ pancake_node }}"
+  become: true
+
+- name: Pancake | mark the owner for the snapshot job
+  ansible.builtin.copy:
+    content: "{{ pancake_node }}\n"
+    dest: "{{ swarm_state_root }}/pancake/.swarm-owner"
+    owner: root
+    group: root
+    mode: "0644"
+  delegate_to: "{{ pancake_node }}"
+  become: true
