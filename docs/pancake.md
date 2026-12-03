@@ -44,8 +44,10 @@ not in this repository.
 
 Three of the four starter profiles (Everyday, Strong, Fine detail) ship with
 Curved tops enabled. Upstream calls non-planar printing experimental and says to
-supervise it and check the G-code preview. Set the non-planar method to flat
-layers for an ordinary, unattended print.
+supervise it and check the G-code preview. On 2026-12-02 all four were added to
+this instance with the method set to flat layers (`nonplanar_mode` off), so
+non-planar printing is a choice made per print. A reset of the library brings
+the upstream defaults back.
 
 ## Deploy
 
