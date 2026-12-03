@@ -330,6 +330,14 @@ main q4_0 service scored 0.877 on 2026-10-24 and remains excluded.
 `GET /health` reports each member as unverified, verified, failed or mismatch,
 prefixed `down:` while it is excluded.
 
+The CPU runtimes are Compose containers on a Swarm overlay. When Docker restarts on
+an autolocked manager they fail with "invalid cluster node while attaching to
+network" and Docker does not retry them, so both homelab runtimes were down from
+2026-11-18 to 2026-12-02 without an alert. `openviking-runtimes-start.service` waits
+for the unlock after every daemon start and starts the containers whose start
+failed. A container stopped on purpose stays stopped. Install or update only that
+unit with `ansible-playbook playbooks/ov-inference.yml --tags runtimes-start`.
+
 The PC runtime is provisioned by `ansible-playbook playbooks/ov-pc-embeddings.yml`.
 It copies the pinned blobs by digest from the PC's existing model store into
 /var/lib/ollama-ov-embeddings, runs as the ollama user, never touches the main

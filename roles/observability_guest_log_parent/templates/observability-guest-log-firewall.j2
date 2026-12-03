@@ -1,7 +1,9 @@
 #!/bin/sh
 # {{ ansible_managed }}. Only IPv4 TCP1515; other ports and policies untouched.
 set -eu
-/usr/sbin/iptables-restore --noflush <<'RULES'
+# The syslog firewall unit starts at the same moment at boot and iptables-legacy
+# has one global lock. Without --wait the loser fails and takes Alloy with it.
+/usr/sbin/iptables-restore --wait 10 --noflush <<'RULES'
 *filter
 :OBS-GUEST-LOG - [0:0]
 -F OBS-GUEST-LOG
@@ -11,6 +13,6 @@ set -eu
 -A OBS-GUEST-LOG -j DROP
 COMMIT
 RULES
-if ! /usr/sbin/iptables -C INPUT -p tcp --dport 1515 -j OBS-GUEST-LOG 2>/dev/null; then
-    /usr/sbin/iptables -I INPUT 1 -p tcp --dport 1515 -j OBS-GUEST-LOG
+if ! /usr/sbin/iptables --wait 10 -C INPUT -p tcp --dport 1515 -j OBS-GUEST-LOG 2>/dev/null; then
+    /usr/sbin/iptables --wait 10 -I INPUT 1 -p tcp --dport 1515 -j OBS-GUEST-LOG
 fi

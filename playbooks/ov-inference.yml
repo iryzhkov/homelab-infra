@@ -13,3 +13,21 @@
     - name: Prepare stack-local adapter files
       ansible.builtin.include_tasks:
         file: "{{ swarm_stack_src }}/embeddings-prepare.yml"
+
+# Alone, without touching the runtimes: --tags runtimes-start
+- name: Start the CPU runtimes after every Swarm unlock
+  hosts: swarm_workers
+  gather_facts: false
+  serial: 1
+  tags: [runtimes-start]
+  vars:
+    swarm_stack_src: "{{ playbook_dir }}/../stacks/openviking"
+    ov_runtime_containers: >-
+      {{ openviking_inference | dict2items
+         | selectattr('value.host', 'equalto', inventory_hostname)
+         | map(attribute='key') | map('regex_replace', '^', 'openviking-') | list }}
+  tasks:
+    - name: Install the runtime starter on hosts that own a runtime
+      ansible.builtin.import_tasks:
+        file: "{{ playbook_dir }}/../stacks/openviking/runtimes-start-prepare.yml"
+      when: ov_runtime_containers | length > 0

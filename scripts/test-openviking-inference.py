@@ -847,6 +847,65 @@ class SourceContracts(unittest.TestCase):
         self.assertTrue(any(task.get("ansible.builtin.include_tasks", {}).get("file") ==
                             "{{ swarm_stack_src }}/ollama-prepare.yml" for task in runtime))
 
+    def run_runtime_starter(self, containers, locked_polls=0, failing_starts=0, attempts=5):
+        """Run the real script against a stub docker; return the result and its starts."""
+        root = Path(tempfile.mkdtemp(dir=HOME))
+        self.addCleanup(shutil.rmtree, root)
+        (root / "polls").write_text(str(locked_polls))
+        (root / "failures").write_text(str(failing_starts))
+        for name, state in containers.items():
+            (root / ("state-" + name)).write_text(state)
+        stub = root / "docker"
+        stub.write_text("""#!/bin/sh
+cd "$STUB_ROOT" || exit 9
+for last; do :; done
+case $1 in
+  info)
+    n=$(cat polls)
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) >polls; echo locked; else echo active; fi ;;
+  inspect) [ -f "state-$last" ] && cat "state-$last" ;;
+  start)
+    [ "$(cat polls)" -eq 0 ] || echo "$last" >>started-while-locked
+    n=$(cat failures)
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) >failures; exit 1; fi
+    echo "$last" >>started; echo "true " >"state-$last" ;;
+esac
+""")
+        stub.chmod(0o755)
+        result = subprocess.run(
+            ["sh", str(STACK / "files/openviking-runtimes-start"), *containers, "absent"],
+            env={"PATH": f"{root}:{os.environ['PATH']}", "STUB_ROOT": str(root),
+                 "OPENVIKING_START_INTERVAL": "0", "OPENVIKING_START_ATTEMPTS": str(attempts)},
+            capture_output=True, text=True, timeout=30)
+        self.assertFalse((root / "started-while-locked").exists())
+        started = root / "started"
+        return result, started.read_text().split() if started.exists() else []
+
+    def test_runtime_starter_waits_for_unlock_and_starts_only_failed_containers(self):
+        error = "false failed to set up container networking: invalid cluster node\n"
+        result, started = self.run_runtime_starter(
+            {"failed": error, "stopped": "false \n", "up": "true \n"}, locked_polls=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(started, ["failed"])
+        self.assertIn("stopped: stopped without a start error, left alone", result.stdout)
+        self.assertIn("absent: no such container, skipped", result.stdout)
+
+    def test_runtime_starter_retries_then_reports_failure_for_systemd(self):
+        error = "false invalid cluster node\n"
+        result, started = self.run_runtime_starter({"a": error}, failing_starts=3)
+        self.assertEqual((result.returncode, started), (0, ["a"]), result.stderr)
+        # One runtime that never starts must not keep the next one down.
+        result, started = self.run_runtime_starter({"a": error, "b": error}, failing_starts=5)
+        self.assertEqual((result.returncode, started), (1, ["b"]), result.stderr)
+
+    def test_runtime_starter_unit_follows_every_docker_start(self):
+        unit = (STACK / "templates/openviking-runtimes-start.service.j2").read_text()
+        for line in ("After=docker.service", "PartOf=docker.service", "WantedBy=docker.service",
+                     "Type=exec", "Restart=on-failure"):
+            self.assertIn(line + "\n", unit)
+        play = yaml.safe_load((ROOT / "playbooks/ov-inference.yml").read_text())[1]
+        self.assertEqual((play["hosts"], play["tags"], play["serial"]), ("swarm_workers", ["runtimes-start"], 1))
+
     def test_pc_preflight_preserves_game_and_generation(self):
         local = {"name": "local:latest", "size_vram": 6_000_000_000, "digest": "stable"}
         self.assertFalse(pc.check([local], 3072)["embedding_loaded"])

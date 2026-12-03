@@ -119,7 +119,9 @@ Consequences that follow from those, not separate exceptions:
    <worker>`, which unlocks it with `swarm_unlock_key` from `secrets/swarm.sops.yaml`. By
    hand, if the laptop is unavailable: `sops -d --extract '["swarm_unlock_key"]'
    secrets/swarm.sops.yaml` on a machine with the age key, then `docker swarm unlock` on the
-   worker. Do this before anything else touches the cluster.
+   worker. Do this before anything else touches the cluster. The OpenViking runtimes are the
+   exception among the Compose containers: they need a Swarm overlay, so they start only after
+   the unlock, through `openviking-runtimes-start.service`.
 3. **One manager at a time.** Never take homelab, normandy and OCI down, upgrade them or
    change their Nebula configuration together. One host per maintenance window; return it
    fully (unlocked, undrained, stacks home) before the other.
