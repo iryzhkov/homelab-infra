@@ -1,0 +1,22 @@
+---
+# PancakeSlicer for the household's Bambu Lab P2S (docs/pancake.md). It has no
+# user accounts and can start prints and heaters, so the route is behind
+# Authentik and closed to the Cloudflare Tunnel.
+swarm_stacks_pancake:
+  - name: pancake
+    pin: homelab
+    prepare_tasks: swarm-prepare.yml
+    routes:
+      - host: slicer.ryzhkov.dev
+        port: 6868
+        sso: forward
+        lan_only: true
+        health_check:
+          path: /api/healthz
+    snapshot:
+      # Plain files, each replaced atomically by the server.
+      class: files
+      files:
+        - /srv/swarm/pancake/data
+      # Slicing scratch and the upload cache; browsers upload again on a miss.
+      exclude: [jobs/**, library/blobs/**]

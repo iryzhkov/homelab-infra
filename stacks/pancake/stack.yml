@@ -1,0 +1,57 @@
+# PancakeSlicer, a web slicer on the OrcaSlicer engine (docs/pancake.md).
+# Deployed by playbooks/swarm.yml from inventory/group_vars/swarm/
+# stacks-pancake.yml. https://slicer.ryzhkov.dev, behind Authentik.
+#
+# One container: web UI, service and slicing engine. Its state is in
+# ${SWARM_STATE_ROOT}/pancake/data on the node labelled pin.pancake. The image
+# is built from scratch and runs as 65532:65532, with no shell, curl or wget.
+services:
+  pancake:
+    # Docker Hub zimengxiong/pancakeslicer, v0.5.8 (2026-11-30). The project
+    # releases several times a week; read the notes before moving the pin.
+    image: zimengxiong/pancakeslicer:0.5.8@sha256:921e695bfe97bb680fa188c43d6271d30ec5ef4f46fcbcff8c97c46f51918e11
+    cap_drop: [ALL]
+    ports:
+      - "6868:6868"
+    environment:
+      # One slice at a time; more wait in the queue.
+      ORCA_WEB_MAX_JOBS: "1"
+      # The only address the server may open a printer connection to: the
+      # Bambu Lab P2S (fixed lease in UniFi, IoT VLAN).
+      ORCA_WEB_PRINTER_NETWORK: 192.168.50.137
+      PANCAKE_STAGE_CACHE_MAX_MB: "1024"
+    volumes:
+      - type: bind
+        source: ${SWARM_STATE_ROOT}/pancake/data
+        target: /data
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/node
+        - -e
+        - 'fetch("http://127.0.0.1:6868/api/healthz").then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.pin.pancake == true
+      resources:
+        # 430 MiB idle (2026-12-02). A slice of a large model takes gigabytes
+        # for a short time; the limits keep it from starving the node.
+        limits:
+          cpus: "3"
+          memory: 4G
+        reservations:
+          memory: 512M
+      update_config:
+        order: stop-first
+      rollback_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
