@@ -17,6 +17,11 @@ SERVICES = {
 # The historical builds keep the accepted command/config/catalog-only boundary.
 # The original remains admissible for rollback; this is not an arbitrary source
 # selector. Artifact bytes still require the operator's exact reviewed SHA256.
+# CLI 6f45338 (homelab-cli PR 66) admits exact Emby 4.10.3.0 for catalog reads
+# after Emby auto-updated on 2026-12-05; the version gate otherwise failed
+# closed. No tool, wire or worker change. Chaldea Go 1.25.0 package jobs
+# d45d0e06, f842359f and 3d3e8fbd (byte-identical), tree
+# dd492cfc653b0ccc84b0407a3154f17761380f3f.
 # CLI 17fd439 (homelab-cli PR 65) encodes inputSchema.required as [] instead
 # of null for tools without required arguments; Claude Code rejected the whole
 # tools/list on null. No tool, wire or worker change. Chaldea Go 1.25.0 package
@@ -36,10 +41,12 @@ SERVICES = {
 # admits exact Emby 4.10.2.0 for catalog reads. Chaldea Go 1.25.0 package jobs
 # 31793515 and 9993fc4a (byte-identical), tree
 # 274c115056712fa0c3bd1921e1ed36bdd014b3ed.
-HOLONET_COEXISTENCE_SOURCE = "17fd439b592df75df2755247fb4feac7731e1802"
-HOLONET_COEXISTENCE_SHA256 = "69f1339be08eecc68ee7b4436e663df198ef31b51068bdb2e3337842fd675008"
+HOLONET_COEXISTENCE_SOURCE = "6f45338e9a313131226a3722663c8868a1b5b750"
+HOLONET_COEXISTENCE_SHA256 = "6c3ecb238e3b05f9861d6738c6b058993f60183f31b2f4f6b3dd2f19b7355bab"
 # The previously installed coexistence builds stay admissible for rollback.
 HOLONET_COEXISTENCE_ROLLBACK = {
+    "17fd439b592df75df2755247fb4feac7731e1802":
+        "69f1339be08eecc68ee7b4436e663df198ef31b51068bdb2e3337842fd675008",
     "462913ea51dd80368456884021957e2b78cf54ca":
         "8d3dea17d86df5b1da692d30df84eeda559a66075de1ab27b36cc1c61f9c9352",
     "c6e109c9a5485f8f6ced26fb34e004d74ec690d6":
