@@ -66,7 +66,7 @@ gatus_public_from_lan:
 #   cartest.yml   the Bellerophon test car on gaming-pc, adopted from
 #                 public-api on 2026-10-02
 #   car.yml       the car itself, LAN-only
-#   poe2.yml      the Path of Exile 2 campaign companion on gaming-pc, LAN-only
+#   poe2.yml      the Path of Exile 2 campaign companion on gaming-pc, LAN-only except its read-only glasses page
 traefik_rendered_files:
   - admin.yml
   - whisper.yml
