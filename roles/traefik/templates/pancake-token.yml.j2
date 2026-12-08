@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+#
+# PancakeSlicer's access token (ORCA_WEB_BEARER_TOKEN, from
+# secrets/homelab-pancake.sops.yaml), set on requests to slicer.ryzhkov.dev.
+# The route lists this middleware after authentik-forwardauth, so only a
+# request Authentik let through reaches it, and the browser never holds the
+# token. Replacing the header also discards any Authorization the client sent.
+
+http:
+  middlewares:
+    pancake-token:
+      headers:
+        customRequestHeaders:
+          Authorization: "Bearer {{ traefik_pancake_secrets.pancake_env.split('=', 1)[1] | trim }}"

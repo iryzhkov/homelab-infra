@@ -20,6 +20,14 @@ services:
       # Bambu Lab P2S (fixed lease in UniFi, IoT VLAN).
       ORCA_WEB_PRINTER_NETWORK: 192.168.50.137
       PANCAKE_STAGE_CACHE_MAX_MB: "1024"
+    # ORCA_WEB_BEARER_TOKEN, from secrets/homelab-pancake.sops.yaml (the
+    # swarm role writes it to secrets/pancake_env beside this file). With it
+    # set, every change (upload, slice, send, settings) needs the token or the
+    # cookie the UI sets from it; reads stay open. The image has no shell to
+    # read a Docker secret, and the server reads the token only from its
+    # environment, so it is passed as an env_file.
+    env_file:
+      - ./secrets/pancake_env
     volumes:
       - type: bind
         source: ${SWARM_STATE_ROOT}/pancake/data

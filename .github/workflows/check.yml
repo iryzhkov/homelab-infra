@@ -394,6 +394,9 @@ jobs:
           test "$HOME" = /work/.cache/p32b/home
           export TMPDIR="$HOME/tmp" WEBMCP_TEST_HOME="$HOME" PYTHONDONTWRITEBYTECODE=1
           mkdir -p "$TMPDIR"
+          # roles/traefik loads PancakeSlicer's token with community.sops, and
+          # the syntax checks below resolve it; installed under this HOME.
+          ansible-galaxy collection install community.sops:2.5.1
           python3 -B scripts/test-authentik-signer.py -v
           python3 -B scripts/test-signer-cli.py -v
           ansible-playbook playbooks/authentik-signer-routes.yml --syntax-check

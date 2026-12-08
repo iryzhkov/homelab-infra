@@ -45,6 +45,25 @@
     state: absent
   when: not (authentik_signer_routes_enabled | default(false) | bool)
 
+# PancakeSlicer's access token, added to requests on slicer.ryzhkov.dev after
+# Authentik's forward auth (docs/pancake.md, Access). It is the one secret in
+# the dynamic configuration, so it has its own file that only the owner can
+# read; Traefik runs as root in its container.
+- name: Load PancakeSlicer's access token
+  community.sops.load_vars:
+    file: "{{ playbook_dir }}/../secrets/homelab-pancake.sops.yaml"
+    name: traefik_pancake_secrets
+  delegate_to: localhost
+  no_log: true
+
+- name: Render PancakeSlicer's token middleware
+  ansible.builtin.template:
+    src: pancake-token.yml.j2
+    dest: "{{ traefik_dynamic_dir }}/pancake-token.yml"
+    mode: "0600"
+  no_log: true
+  diff: false
+
 - name: Render the generated dynamic configuration
   ansible.builtin.template:
     src: generated.yml.j2

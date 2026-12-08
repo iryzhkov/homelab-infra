@@ -6,11 +6,17 @@ swarm_stacks_pancake:
   - name: pancake
     pin: homelab
     prepare_tasks: swarm-prepare.yml
+    # pancake_env: the access token line (docs/pancake.md, Access).
+    secrets: homelab-pancake
     routes:
       - host: slicer.ryzhkov.dev
         port: 6868
         sso: forward
         lan_only: true
+        # Adds the access token after Authentik's check, so a signed-in
+        # browser needs no token of its own (roles/traefik/templates/
+        # pancake-token.yml.j2). Direct requests to port 6868 still need it.
+        middlewares: [pancake-token]
         health_check:
           path: /api/healthz
     snapshot:

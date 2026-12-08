@@ -19,7 +19,10 @@
     priority      router priority, needed when two rules can both match
     middlewares   list of middleware names
     sso           `forward` puts the route behind Authentik's forward auth: it
-                  gets the authentik-forwardauth middleware, and a second
+                  gets the authentik-forwardauth middleware, first in its
+                  chain so the route's own middlewares act only on requests
+                  Authentik let through (and Authentik never sees what they
+                  add, such as a backend token), and a second
                   router, <name>-outpost, sends the outpost's own paths on the
                   same host (/outpost.goauthentik.io/, the login callback) to
                   Authentik. playbooks/authentik.yml creates the matching
@@ -103,7 +106,7 @@
 {% set sso = namespace(routes=[]) %}
 {% for route in ns.routes %}
 {%   if route.sso | default('') == 'forward' %}
-{%     set _ = sso.routes.append(dict(route, middlewares=(route.middlewares | default([])) + ['authentik-forwardauth'])) %}
+{%     set _ = sso.routes.append(dict(route, middlewares=['authentik-forwardauth'] + (route.middlewares | default([])))) %}
 {%     set _ = sso.routes.append({'host': route.host, 'name': route.name ~ '-outpost', 'url': '',
                                   'path_prefix': '/outpost.goauthentik.io/', 'priority': 100,
                                   'service': ns.authentik_service}) %}
