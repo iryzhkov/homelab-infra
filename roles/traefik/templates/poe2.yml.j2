@@ -13,6 +13,14 @@
 # gaming-pc is on, and with one server a failed check changes nothing but the
 # error page.
 #
+# poe2-glasses.ryzhkov.dev is the one public exception, for the Meta Ray-Ban
+# Display glasses, which never reached the LAN-only name. It is published
+# through the Cloudflare Tunnel (a dashboard ingress rule for the same name)
+# and serves only the read-only glasses page: GET or HEAD on /glasses, its two
+# API paths and its two static files. The companion documents that view as
+# holding no character names, file paths or searches. Every other path on that
+# name falls to the catch-all, so nothing that can write is public.
+#
 # Reachability: gaming-pc's ufw admits 8099 from 192.168.20.33 and
 # 192.168.20.4, and the UniFi port group traefik-gaming-pc-ports includes 8099
 # (added 2026-11-25).
@@ -23,6 +31,16 @@ http:
       entryPoints:
         - websecure
       rule: 'Host(`poe2.ryzhkov.dev`) && !HeaderRegexp(`Cf-Ray`, `.*`)'
+      service: poe2-service
+{% include 'router-tls.j2' %}
+
+    poe2-glasses-router:
+      entryPoints:
+        - websecure
+      rule: >-
+        Host(`poe2-glasses.ryzhkov.dev`) && (Method(`GET`) || Method(`HEAD`)) &&
+        (Path(`/glasses`) || Path(`/api/glasses`) || Path(`/api/glasses/stream`) ||
+        Path(`/static/glasses.js`) || Path(`/static/glasses.css`) || Path(`/static/icons/app-180.png`))
       service: poe2-service
 {% include 'router-tls.j2' %}
 

@@ -46,6 +46,7 @@ Every rule points at `https://<the same hostname>`, and the catch-all returns
 | 86.ryzhkov.dev | https://86.ryzhkov.dev |
 | igor.ryzhkov.dev | https://igor.ryzhkov.dev |
 | vault.ryzhkov.dev | https://vault.ryzhkov.dev |
+| poe2-glasses.ryzhkov.dev | https://poe2-glasses.ryzhkov.dev (added 2026-12 for the display glasses; Traefik serves only the companion's read-only glasses paths on it, see `roles/traefik/templates/poe2.yml.j2`) |
 | (catch-all) | http_status:404 |
 
 **The rules depend on LAN DNS.** A rule pointing at `https://vault.ryzhkov.dev`
