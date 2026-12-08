@@ -6,6 +6,8 @@ swarm_stacks_pancake:
   - name: pancake
     pin: homelab
     prepare_tasks: swarm-prepare.yml
+    # pancake_env: the access token line (docs/pancake.md, Access).
+    secrets: homelab-pancake
     routes:
       - host: slicer.ryzhkov.dev
         port: 6868

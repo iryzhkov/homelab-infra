@@ -18,7 +18,24 @@ in `playbooks/vars/authentik.yml`, and `lan_only`, which closes it to the
 Cloudflare Tunnel. Away from home it is reached over Nebula.
 
 Like the other Swarm services, port 6868 is also published on both workers. A
-machine that the firewall lets reach them directly bypasses Authentik.
+machine that the firewall lets reach them directly bypasses Authentik, and
+before 2026-12-08 that was enough to upload, slice and send a print. Since then
+the server has an access token (`ORCA_WEB_BEARER_TOKEN`, the `pancake_env` key
+of `secrets/homelab-pancake.sops.yaml`). Every request that changes something
+needs it, either as `Authorization: Bearer <token>` or as the `orca_access`
+cookie the UI sets from it; reads, including the camera, stay open. The token
+is not part of Authentik, so the browser asks for it as well.
+
+To give a browser the token, open `https://slicer.ryzhkov.dev/?token=<token>`
+once. The UI stores it as an HttpOnly cookie valid for 400 days and removes it
+from the address bar. To read the token on the laptop:
+
+```sh
+sops -d --extract '["pancake_env"]' secrets/homelab-pancake.sops.yaml | cut -d= -f2-
+```
+
+To rotate it, replace the value with `sops secrets/homelab-pancake.sops.yaml`,
+deploy the stack, and open the `?token=` link again in each browser.
 
 The edge reaches the port through the UniFi port group `traefik-homelab-ports`,
 which is managed in UniFi, outside Ansible. Removing 6868 from it is the rollback.
@@ -74,4 +91,6 @@ directory back, restore the owner, and scale to 1.
 ```sh
 curl -fsS http://192.168.70.223:6868/api/healthz   # "artifact_state":"qualified"
 curl -sS -o /dev/null -w '%{http_code}\n' https://slicer.ryzhkov.dev/   # 302 to Authentik
+# 401 access_token_required: a change without the token is refused.
+curl -sS -X POST -H 'Content-Type: application/json' -d '{}' http://192.168.70.223:6868/api/printer-connections/test
 ```
