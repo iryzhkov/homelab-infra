@@ -1,6 +1,6 @@
 # Backups
 
-Three tiers, two of which this repository owns.
+Application and guest backups run on separate schedules. The Proxmox job and restore procedure are in [Proxmox guest backups](pbs.md).
 
 | Tier | What | When | Where |
 |---|---|---|---|
@@ -54,7 +54,7 @@ bucket lifecycle rule keeps for 30 days.
 ## Normandy's daily Postgres dump
 
 Since phase 2 (2026-10-02) normandy's `/mnt/data` is a `backup=0` zvol, so
-vzdump no longer holds Immich's Postgres data directory and this dump is the
+Proxmox guest backups omit Immich's Postgres data directory. This dump is the
 only offsite copy of the database. It is `backup_nas_dump` in
 `inventory/host_vars/normandy.yml`, deployed by `roles/backup/tasks/nas_dump.yml`
 as `normandy-backup.timer` (daily 01:30) and `~/.local/bin/homelab-nas-dump`.
@@ -85,7 +85,7 @@ those out of Backblaze, so they are a second NAS copy only.
 A stateful Swarm stack (phase 5) keeps its state under `/srv/swarm/<stack>`, a
 symlink to `<pool>/swarm` on whichever worker holds the stack's
 `pin.<stack>` label (`<pool>` is `/mnt/docker-data` on homelab, `/mnt/data` on
-normandy; both are `backup=0` zvols, outside vzdump). The tier is
+normandy; both are `backup=0` zvols, outside Proxmox guest backups). The tier is
 `roles/backup/tasks/swarm.yml`, configured in
 `inventory/group_vars/swarm/backup.yml`, and each stack declares what to
 snapshot in the `snapshot` key of its `swarm_stacks_*` entry.

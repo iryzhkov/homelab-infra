@@ -19,6 +19,7 @@ thing in the estate. The bundle is 11 MB. The phone has 70 GB free.
 | `databases/` | newest snapshot of each small database, and the newest Authentik and Miniflux dumps |
 | `homelab-infra.bundle` | a git bundle of this repository, so a rebuild does not depend on reaching GitHub with credentials that are themselves in here |
 | `nebula-ca.tar.gz.age` | the Nebula certificate authority, current and rotated: without it no new mesh node can be issued a certificate |
+| `pbs-recovery.tar.age` | the Proxmox guest backup encryption key and PBS TLS fingerprint, encrypted on proxmox-a before contribution |
 | `RECOVERY.md` | the restore order, written for whoever or whatever is doing the rebuilding |
 
 Deliberately not in it: anything large. Immich's library, the media, the Emby
@@ -51,6 +52,8 @@ reasons:
 | `phone` | S25 Ultra, over the mesh | 7 | when awake and on the mesh |
 | `travel-router` | GL-MT3000, over the mesh | 2 | when travelling and powered |
 
+The installed bundle job on homelab also copies the encrypted archive to Google Drive. The PBS recovery capsule first reached both Drive and OCI on 2026-12-09.
+
 OCI is the dependable one: always online and genuinely elsewhere. The phone is
 the one that leaves the house daily. The travel router keeps two rather than
 seven because it has 126 MB of internal flash and its NAND is not meant for
@@ -82,8 +85,7 @@ a feed warning, a notification, and a failed service result even when the other
 destination succeeds. The travel router is optional while powered off.
 
 Before each bundle, Homelab fetches the infrastructure repository into a
-dedicated bare mirror and regenerates its Git bundle. Encrypted controller key
-contributions stay separate; refreshing the source never exposes their plaintext.
+dedicated bare mirror and regenerates its Git bundle. Encrypted key contributions stay separate. Refreshing the source leaves them encrypted. See [PBS recovery](pbs.md#encryption-key-and-tls-pin) for the inner archive and recovery commands.
 
 ## Verified, not assumed
 
