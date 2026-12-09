@@ -6,8 +6,7 @@ Backblaze were on homelab. The database snapshots were on homelab and in a
 bucket those credentials are needed to open. One fire takes all of it, and the
 193 GB in Backblaze becomes unreadable.
 
-The phone leaves the house every day, which makes it the only genuinely offsite
-thing in the estate. The bundle is 11 MB. The phone has 70 GB free.
+The phone leaves the house, and OCI and Google Drive keep copies away from the site. The December 9 bundle containing the PBS recovery capsule was about 82 MB.
 
 ## What is in it
 
