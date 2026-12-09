@@ -37,7 +37,10 @@ checked against the stored content hash. On first start the image writes a
 `jocasta.db.pre-v3.<timestamp>.db` copy, migrates (about 10 minutes for the
 3.1 GB database, which shrinks to about 225 MB) and only then serves. Rolling
 back to an older image needs that copy or a schema 2 recovery point, because
-older binaries refuse schema 3. Exact-head CI run 48395777335 passed; PR 7
+older binaries refuse schema 3. Startup space reclamation (VACUUM) needs temp
+space about the size of the live data, so the stack sets `SQLITE_TMPDIR=/data`;
+with the 64 MiB /tmp tmpfs it fails with SQLITE_FULL and is deferred to the
+next start. Exact-head CI run 48395777335 passed; PR 7
 merged as `63c84b12fc84f1ddbd63515ae678ef5f214a5842` with an identical tree.
 The retained CI image archive SHA256 is
 `0904aef69c75c82fa46ff277a1afe7fa1adbda623cf8a812d21d5d61e0f7699b`, published

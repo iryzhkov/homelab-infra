@@ -18,6 +18,9 @@ services:
       JOCASTA_TOKENS_FILE: /run/secrets/jocasta-tokens.json
       JOCASTA_MAX_STORAGE_BYTES: "10737418240"
       JOCASTA_MIN_FREE_BYTES: "5368709120"
+      # VACUUM stages a copy of the live data in SQLite's temp directory; the
+      # 64 MiB /tmp tmpfs is too small for it (SQLITE_FULL), /data is not.
+      SQLITE_TMPDIR: /data
       # Opt-in HTTP MCP, set together by prepare.yml or not at all
       # (docs/jocasta.md). Jocasta treats an empty value as unset.
       JOCASTA_OIDC_ISSUER: ${JOCASTA_OIDC_ISSUER:-}
