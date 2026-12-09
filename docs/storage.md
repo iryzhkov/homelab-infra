@@ -16,7 +16,9 @@ describe the state of 2026-09-06.
 | proxmox-a | nvme1n1, CT2000P3 | 1.8 TB | `tank` (ZFS) | empty so far; `local2tb` retired in phase 2, Black Pearl's scratch moved to the NAS in phase 1 |
 | proxmox-b | nvme0n1, WD SN810 | 239 GB | `local`, `local-lvm` | normandy's system disk |
 | proxmox-b | sda, CT1000BX500 | 932 GB | `tank` (ZFS) | normandy's 400 GB data zvol (`/mnt/data`); `ssd1tb` and its 900 GB qcow2 are gone |
-| NAS | UniFi Drive | 44 TB | `nas-backup` (NFS) | media, backups, machine learning |
+| NAS | UniFi Drive | 44 TB | `nas-backup` and `pbs-disks` (NFS) | legacy guest images and host configuration archives on `nas-backup`; the PBS datastore disk on `pbs-disks`; other shares hold media and machine learning |
+
+The guest backup datastore is ext4 inside PBS VM 109, on a thin virtual disk backed by the NAS. See [Proxmox guest backups](pbs.md) for the mount and recovery procedure.
 
 `tank` is one storage definition with both nodes listed; each node resolves it
 to its own pool, so it is active on both. A node-local storage declared with

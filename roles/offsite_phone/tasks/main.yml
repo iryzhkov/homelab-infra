@@ -102,6 +102,8 @@
   changed_when: true
   delegate_to: localhost
 
+# The PBS capsule comes from the PVE node that holds the client key. Preserve
+# that contribution here. The bundle builder requires it on every run.
 - name: Deliver the contributed items
   ansible.builtin.copy:
     src: "{{ offsite_local_work }}/{{ item }}"

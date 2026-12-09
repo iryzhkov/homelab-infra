@@ -122,7 +122,7 @@ local_mounts:
 `nofail` stays on the fstab line, because a restore of VM 202 drops a
 `backup=0` disk and without `nofail` the guest would boot to emergency mode.
 
-`backup=0` means the nightly vzdump of VM 202 does not include this disk. Its
+`backup=0` means the weekly PBS backup of VM 202 does not include this disk. Its
 contents are protected only by the services' own backups (see Known gaps).
 
 ## Commands used

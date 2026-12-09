@@ -9,7 +9,8 @@
 # It goes to every mesh node that can hold it: the OCI VM, which is always
 # online and genuinely elsewhere; the phone, which leaves the house daily; and
 # the travel router, which is only away when travelling and has 126 MB of flash
-# to spare. Different failure modes, so one copy is usually available.
+# to spare. It also goes to Google Drive through rclone. Different failure
+# modes, so one copy is usually available.
 #
 # Everything in it is encrypted to a recovery age key whose private half is not
 # on the phone and not on any machine here — it belongs in Vaultwarden and on
@@ -67,11 +68,16 @@ fi
 # Items the controller contributes, because this host does not have them and
 # should not: the SOPS age key, encrypted to the recovery recipient before it
 # ever leaves the laptop, and a git bundle of the infrastructure repository.
-# They arrive already encrypted and go into the bundle as they are.
+# The PBS node also contributes an encrypted recovery capsule.
 if [ -d "$OFFSITE_STAGE/contributed" ] && [ -n "$(ls -A "$OFFSITE_STAGE/contributed" 2>/dev/null)" ]; then
     cp -a "$OFFSITE_STAGE/contributed/." "$work/" || fail=1
 else
     echo "missing: nothing in $OFFSITE_STAGE/contributed" >&2
+    fail=1
+fi
+
+if [ ! -s "$work/pbs-recovery.tar.age" ]; then
+    echo "missing or empty: $OFFSITE_STAGE/contributed/pbs-recovery.tar.age" >&2
     fail=1
 fi
 
@@ -132,6 +138,7 @@ Its public half is @RECIPIENT@ — check that first if decryption fails.
 |---|---|
 | sops-age-key.txt.age | The SOPS key, encrypted again to the same recovery key. Unlocks every secret in the infrastructure repository. |
 | nebula-ca.tar.gz.age | The Nebula certificate authority, current and rotated. Without it no new mesh node can be issued a certificate. |
+| pbs-recovery.tar.age | The PBS client encryption key and TLS fingerprint, encrypted to the recovery recipient. |
 | homelab-infra.bundle | A git bundle of the infrastructure repository: inventory, roles, playbooks and documentation for the whole estate. |
 | rclone.conf | Backblaze credentials. Everything else is in that bucket. |
 | homelab-backup-env | The InfluxDB admin token used by the backup jobs. |
@@ -166,7 +173,11 @@ Do these in order. Each step depends on the one before it.
    nebula-cert sign -ca-crt ca.crt -ca-key ca.key -name <host> -ip 10.42.0.N/24
    ```
 
-5. **Bring services back.** The repository's playbooks deploy the stacks; the
+5. **Recover Proxmox guest backups.** If the PBS datastore survived, use
+   `pbs-recovery.tar.age` to recover its client encryption key and TLS pin.
+   Follow `homelab-infra/docs/pbs.md` to reopen the datastore and restore guests.
+
+6. **Bring services back.** The repository's playbooks deploy the stacks; the
    databases in this payload seed the small ones, and the rest come from B2:
 
    | Service | Where its data is |
@@ -179,8 +190,7 @@ Do these in order. Each step depends on the one before it.
 ## What is not in here, on purpose
 
 The bulk: photographs, media, container images, the Emby and *arr libraries.
-This payload is a few megabytes so that it can live on a phone and a travel
-router. Restoring the bulk means Backblaze and a long afternoon, and step 3 is
+This payload is about 82 MB and can live on a phone or a travel router. Restoring the bulk means Backblaze and a long afternoon, and step 3 is
 what makes that possible.
 
 Also absent: SSH host and user keys. Issue new ones; nothing here depends on
@@ -189,14 +199,15 @@ MARKDOWN
 
 # The markdown above is written with no shell expansion, so its code fences and
 # backslashes survive intact; the handful of real values go in here.
-(cd "$work" && find . -type f | sed 's|^\./||' | sort > /tmp/offsite-contents.$$)
+contents="$work/.offsite-contents"
+(cd "$work" && find . -type f ! -path "./.offsite-contents" | sed 's|^\./||' | sort >"$contents")
 sed -i -e "s|@STAMP@|$stamp|g" \
        -e "s|@BUNDLE@|$(basename "$bundle")|g" \
        -e "s|@RECIPIENT@|$OFFSITE_RECIPIENT|g" \
-       -e "/@CONTENTS@/r /tmp/offsite-contents.$$" \
+       -e "/@CONTENTS@/r $contents" \
        -e "/@CONTENTS@/d" \
        "$work/RECOVERY.md"
-rm -f /tmp/offsite-contents.$$
+rm -f "$contents"
 
 if [ "$fail" -ne 0 ]; then
     echo "bundle not built: something required was missing" >&2
@@ -254,6 +265,28 @@ for target in $OFFSITE_TARGETS; do
     kept=$(timeout 30 ssh -o BatchMode=yes "$host" \
         "cd '$path' && ls -1 homelab-offsite_*.tar.gz.age | sort | head -n -$keep | xargs -r rm -f; ls -1 homelab-offsite_*.tar.gz.age | wc -l" 2>/dev/null | tr -d ' \r')
     echo "$name: copied, ${kept:-?} bundle(s) held"
+    date +%s >"$OFFSITE_STAGE/.last-delivery-$name"
+    delivered=$((delivered + 1))
+done
+
+# Object-store targets, each name=remote:path=keep, with spaces in the path
+# written as %20 so the list stays whitespace-separated. rclone uploads the
+# bundle and then deletes all but the newest `keep` bundles at that path.
+for target in ${OFFSITE_RCLONE_TARGETS:-}; do
+    name=${target%%=*}; rest=${target#*=}
+    path=${rest%=*}; keep=${rest##*=}
+    path=${path//%20/ }
+
+    if ! timeout 600 rclone copy "$bundle" "$path" >/dev/null 2>&1; then
+        echo "$name: copy failed"
+        continue
+    fi
+    rclone lsf --files-only --include 'homelab-offsite_*.tar.gz.age' "$path" 2>/dev/null |
+        sort | head -n -"$keep" | while IFS= read -r old; do
+            rclone deletefile "$path/$old" >/dev/null 2>&1
+        done
+    kept=$(rclone lsf --files-only --include 'homelab-offsite_*.tar.gz.age' "$path" 2>/dev/null | wc -l)
+    echo "$name: copied, $kept bundle(s) held"
     date +%s >"$OFFSITE_STAGE/.last-delivery-$name"
     delivered=$((delivered + 1))
 done
