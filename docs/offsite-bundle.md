@@ -50,6 +50,13 @@ reasons:
 | `oci` | the lighthouse VM in San Jose | 7 | always |
 | `phone` | S25 Ultra, over the mesh | 7 | when awake and on the mesh |
 | `travel-router` | GL-MT3000, over the mesh | 2 | when travelling and powered |
+| `gdrive` | Google Drive, `Homelab/Offsite Bundle`, through rclone | 14 | always, while the AI subscription lasts |
+
+Google Drive was added on 2026-12-09. It is `offsite_rclone_targets` rather
+than `offsite_targets` because it is reached with rclone, not SSH; the `gdrive`
+remote lives in homelab's `~/.config/rclone/rclone.conf`, so it travels inside
+the bundle with the Backblaze credentials. It is optional like the travel
+router: the storage comes with a subscription, so it is never the only copy.
 
 The installed bundle job on homelab also copies the encrypted archive to Google Drive. The PBS recovery capsule first reached both Drive and OCI on 2026-12-09.
 

@@ -61,6 +61,7 @@
       OFFSITE_RECIPIENT={{ offsite_recipient }}
       OFFSITE_TARGETS="{{ offsite_targets | map('to_target') | join(' ') }}"
       OFFSITE_KEEP={{ offsite_keep }}
+      OFFSITE_RCLONE_TARGETS="{% for t in offsite_rclone_targets | default([]) %}{{ t.name }}={{ t.path | replace(' ', '%20') }}={{ t.keep }} {% endfor %}"
       OFFSITE_REPO={{ ansible_env.HOME }}/.local/share/homelab-offsite/infra.git
       OFFSITE_REQUIRED_TARGETS="oci phone"
     dest: "{{ ansible_env.HOME }}/.config/homelab-offsite/env"

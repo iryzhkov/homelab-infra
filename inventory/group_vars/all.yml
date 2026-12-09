@@ -228,6 +228,14 @@ offsite_targets:
     path: /root/offsite
     keep: 2
 offsite_keep: 7
+# Object-store targets reached through rclone rather than SSH. The remote must
+# exist in homelab's ~/.config/rclone/rclone.conf, which is itself carried in
+# the bundle. Google Drive comes with the AI subscription (10 TiB in 2026-12);
+# it is an extra copy, never the only one, because it lapses with the plan.
+offsite_rclone_targets:
+  - name: gdrive
+    path: "gdrive:Homelab/Offsite Bundle"
+    keep: 14
 # Where the controller prepares the items it contributes to the bundle.
 offsite_local_work: "{{ lookup('env', 'HOME') }}/.cache/homelab-offsite"
 # The recovery key's private half is in Vaultwarden and on paper, and is on no
