@@ -76,6 +76,26 @@ mean Traefik's cleanup step has failed at least three times.
 `t3-<host>.ryzhkov.dev` has no public record, which is correct — those names
 resolve only through AdGuard on the LAN.
 
+## API access
+
+Two API tokens exist besides the connector token.
+
+- A read-only token (Tunnel Read, DNS Read, Zone Read) in the laptop's GNOME
+  keyring, `service=cloudflare-api account=homelab-infra`, used by
+  `scripts/snapshot-cloudflare.sh`.
+- An edit token (Account: Cloudflare Tunnel Edit; Zone: DNS Edit and Zone Read
+  on `ryzhkov.dev`), created 2026-12-09, in
+  `secrets/cloudflare-api.sops.yaml` as `CLOUDFLARE_API_TOKEN`. It is installed
+  for agents at `~/.config/cloudflare/tunnel-edit-token` (mode 0600) on
+  gaming-pc and the laptop only. It deliberately is not distributed to the
+  agent worker hosts, because it can rewrite every public route and DNS record.
+
+The ingress is changed with
+`PUT /accounts/<account>/cfd_tunnel/<tunnel>/configurations`, which replaces
+the whole list: read the current configuration first and write back the full
+list. The account id comes from the zone lookup
+(`/zones?name=ryzhkov.dev`, `.result[0].account.id`).
+
 ## What failover needs from Cloudflare
 
 Nothing, at the point of failover. The standby brings up a `cloudflared` with
