@@ -58,9 +58,9 @@ Traefik's dynamic configuration is generated from the same inventory since
 2026-09-06, so a service's backend address follows the host it runs on; see
 [docs/traefik-routing.md](docs/traefik-routing.md).
 
-An 11 MB encrypted bundle — the SOPS key, the Backblaze credentials, the
-newest small-database snapshots and a git bundle of this repository — is
-carried out of the house by the phone twice a day; see
+The offsite job builds an encrypted bundle of about 82 MB twice a day. It
+includes the SOPS key, PBS recovery capsule, Backblaze credentials, recent
+small-database snapshots and a git bundle of this repository. See
 [docs/offsite-bundle.md](docs/offsite-bundle.md).
 
 Backups are described in [docs/backups.md](docs/backups.md): hourly consistent

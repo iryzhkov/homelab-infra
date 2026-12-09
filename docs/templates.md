@@ -63,4 +63,4 @@ On each node, with ID 9000 on proxmox-a and 9001 on proxmox-b:
 
 4. Test the template with a scratch full clone. Give the clone `--net0 virtio,bridge=vmbr1,link_down=1` and resize its disk to 10G. Start the clone and read its serial console with `qm terminal <id>`, or with `socat -u UNIX-CONNECT:/var/run/qemu-server/<id>.serial0 -`. Wait for `Cloud-init v. ... finished ... DataSourceNoCloud`. Then destroy the clone with `qm destroy <id> --purge 1`.
 
-The nightly vzdump job (`all 1`) includes the templates.
+The `nightly-pbs-guests` job (`all 1`) includes the templates.

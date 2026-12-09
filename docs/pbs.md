@@ -10,9 +10,9 @@ Direct NFS failed the ownership check with `Operation not permitted`. A file cre
 
 ## Configuration and recovery
 
-The VM was cloned from `9000`. Use the equivalent `9001` template if rebuilding on proxmox-b. The VM uses `vmbr0` and a static address outside the UniFi DHCP pool. PBS was installed as `proxmox-backup-server` from the signed Trixie `pbs-no-subscription` repository. The package's enterprise source is disabled. The qemu-guest-agent is installed. The data drive uses serial `pbs-datastore`, discard and an I/O thread, with `backup=0`. The VM is excluded from its own backup job. It starts on host boot and has PVE deletion protection.
+The VM was cloned from `9000`. Use the equivalent `9001` template if rebuilding on proxmox-b. The VM uses `vmbr0` and a static address outside the UniFi DHCP pool. PBS was installed as `proxmox-backup-server` from the signed Trixie `pbs-no-subscription` repository. The package's enterprise source is disabled. The qemu-guest-agent is installed. The data drive uses serial `pbs-datastore`, discard and an I/O thread, with `backup=0`. The PBS jobs exclude VM 109. A separate NAS job backs up its OS and EFI disks, including `/etc/proxmox-backup` on the OS disk. It starts on host boot and has PVE deletion protection.
 
-The data filesystem was initialized once with `mkfs.ext4 -L pbs-datastore -m 0 -i 524288 -E nodiscard`. When reusing the NAS disk, skip filesystem initialization. Attach the existing image exclusively to the replacement PBS VM and identify its ext4 UUID with `lsblk -f`. Mount it at `/srv/pbs` by UUID. Install the following drop-in as `datastore.conf` under both `/etc/systemd/system/proxmox-backup.service.d/` and `/etc/systemd/system/proxmox-backup-proxy.service.d/`, then reload systemd.
+The data filesystem was initialized once with `mkfs.ext4 -L pbs-datastore -m 0 -i 524288 -E nodiscard`. When reusing the NAS disk, skip filesystem initialization. Follow the failed-node procedure below before attaching the existing image to a replacement VM. Identify its ext4 UUID with `lsblk -f`. Mount it at `/srv/pbs` by UUID. Install the following drop-in as `datastore.conf` under both `/etc/systemd/system/proxmox-backup.service.d/` and `/etc/systemd/system/proxmox-backup-proxy.service.d/`, then reload systemd.
 
 ```ini
 [Unit]
@@ -20,32 +20,70 @@ RequiresMountsFor=/srv/pbs
 ConditionPathIsMountPoint=/srv/pbs
 ```
 
-Register the existing directory with `proxmox-backup-manager datastore create pve /srv/pbs/pve --reuse-datastore true`. If proxmox-a is down, fence it before attaching the image on proxmox-b. Verify the volume path with `pvesm path pbs-disks:109/vm-109-disk-0.qcow2`. Bring up a replacement with an unused management IP or reclaim `192.168.1.4` after the old VM is offline. Recreate the backup account and ACLs if rebuilding PBS configuration. PVE uses `pve@pbs!cluster`. Both `pve@pbs` and its token have only `DatastoreBackup` on `/datastore/pve`. Recreating the same token ID preserves the auth ID on the existing groups. Supply its new secret to PVE through the password prompt. If a fresh installation creates a new TLS certificate, read its fingerprint on that server with `proxmox-backup-manager cert info` over a trusted connection, update PVE and refresh the escrow capsule.
+When rebuilding PBS configuration from scratch, register the existing directory with `proxmox-backup-manager datastore create pve /srv/pbs/pve --reuse-datastore true`. A VM restored from the NAS OS backup already has its saved datastore configuration. To rebuild the cluster credential, use `pve@pbs!cluster`. Both `pve@pbs` and its token have only `DatastoreBackup` on `/datastore/pve`. Recreating the same token ID preserves the auth ID on existing groups. Supply its new secret to PVE through the password prompt. After restoring an older OS backup, check whether the saved TLS pin and token still match the PVE storage configuration.
+
+### Recover VM 109 on proxmox-b
+
+**The datastore image must never appear in two VM configurations, including unused disk entries.** A second writer can corrupt ext4. Fence proxmox-a and confirm it is powered off before changing ownership. Confirm the surviving cluster has quorum with `pvecm status`.
+
+Run on proxmox-b to transfer ownership of the existing VM 109 configuration.
+
+```sh
+mv /etc/pve/nodes/hp-elite-mini-01/qemu-server/109.conf /etc/pve/nodes/hp-workstation-01/qemu-server/
+qm set 109 --onboot 0
+pvesm path pbs-disks:109/vm-109-disk-0.qcow2
+```
+
+Restore the latest VM 109 archive from `nas-backup` to an unused temporary VMID with `qmrestore <archive-volume-id> <temporary-vmid> --storage local-lvm --unique 1 --start 0`. Run `qm set <temporary-vmid> --onboot 0 --protection 0` and keep it stopped. Confirm the active config has restored `scsi0` and `efidisk0` and no datastore reference. PVE comments out the excluded `scsi1` entry when restoring. With VM 109 stopped, save its moved config outside `/etc/pve`. Edit the moved config to remove the old `scsi0`, `efidisk0` and `ide2` entries without issuing any volume deletion commands. Those local volumes live on proxmox-a. Keep the existing `scsi1` entry. Move the restored disks into VM 109 and recreate the cloud-init drive.
+
+```sh
+qm disk move <temporary-vmid> scsi0 --target-vmid 109 --target-disk scsi0
+qm disk move <temporary-vmid> efidisk0 --target-vmid 109 --target-disk efidisk0
+qm set 109 --ide2 local-lvm:cloudinit
+```
+
+If using a separate replacement config, first stop VM 109, run `qm set 109 --onboot 0` on its owning node, and detach `scsi1` with `qm set 109 --delete scsi1`. Remove any resulting `unusedN` reference by editing the stopped VM's config directly. Deleting an unused disk through PVE can delete the image itself. If the old config cannot be updated, use the fenced config move above. Attach the existing volume to the replacement with `backup=0`, discard, an I/O thread and serial `pbs-datastore`.
+
+Before starting PBS, check that `grep -lE '^[[:alnum:]]+: .*pbs-disks:109/vm-109-disk-0\.qcow2([,[:space:]]|$)' /etc/pve/nodes/*/qemu-server/*.conf` lists just the intended config. Reclaim `192.168.1.4` after the old instance is offline. Check that `/srv/pbs` is mounted and both PVE storages can list snapshots before re-enabling automatic startup. If using a new VMID, update the PBS guest exclusion and the NAS OS backup job.
 
 ### Encryption key and TLS pin
 
 PVE generated one client encryption key before the first backup. Both nodes use `/etc/pve/priv/storage/pbs-guests.enc` from the cluster filesystem. The PBS server does not need the client key for storage or ciphertext verification.
 
-The offsite bundle includes `pbs-recovery.tar.age`. It contains `pbs-guests.enc` and `pbs-tls-fingerprint.txt`. The inner archive was age-encrypted on proxmox-a to the existing recovery recipient before it was sent to `/mnt/backup/offsite/contributed/`. The existing bundle job includes that directory. The December 9 10:34 Pacific bundle reached Google Drive and OCI. Both copies matched the NAS SHA-256 (`9d48d2fff70042307b7350784b53c14f5502646f6a7e49584d39f67571a37a02`). The outer ciphertext was verified against both remote copies. The offline recovery identity was not used during rollout. Recover the outer bundle and age identity as described in [The offsite bundle](offsite-bundle.md), then unpack the inner archive in a private working directory.
+The offsite bundle includes `pbs-recovery.tar.age`. It contains `pbs-guests.enc` and `pbs-tls-fingerprint.txt`. The inner archive was age-encrypted on proxmox-a to the existing recovery recipient before it was sent to `/mnt/backup/offsite/contributed/`. The existing bundle job includes that directory. The December 9 10:34 Pacific bundle reached Google Drive and OCI. Both copies matched the NAS SHA-256 (`9d48d2fff70042307b7350784b53c14f5502646f6a7e49584d39f67571a37a02`). The outer ciphertext was verified against both remote copies. Igor owns capsule refresh after a PBS TLS certificate or PVE encryption key change. Read the new fingerprint on PBS over a trusted connection with `proxmox-backup-manager cert info` and update both PVE storage pins. On a PVE node, package the current `pbs-guests.enc` with a `pbs-tls-fingerprint.txt` containing the verified fingerprint. Encrypt the tar stream with `age -r` to the configured offsite recovery recipient before copying it off the node. Atomically replace `/mnt/backup/offsite/contributed/pbs-recovery.tar.age` as the offsite bundle account and run `homelab-offsite-bundle --stage-only`.
+
+The offline round trip is deferred to Igor. Retrieve the identity from Vaultwarden or paper and open the outer bundle as described in [The offsite bundle](offsite-bundle.md). Run the following from the extracted bundle in a Bash shell on a trusted machine with `age` and `proxmox-backup-client`. Compare the displayed key fingerprint with the active PVE key fingerprint. Compare the recorded TLS fingerprint with the certificate on PBS.
 
 ```sh
-umask 077
-mkdir -m 0700 pbs-recovery
-age -d -i /secure/path/homelab-recovery.key pbs-recovery.tar.age |
-    tar -xf - -C pbs-recovery
-proxmox-backup-client key show pbs-recovery/pbs-guests.enc
+(
+  set -euo pipefail
+  umask 077
+  verify_dir=$(mktemp -d)
+  trap 'rm -rf "$verify_dir"' EXIT
+  age -d -i /secure/path/homelab-recovery.key ./pbs-recovery.tar.age |
+      tar -xf - -C "$verify_dir"
+  proxmox-backup-client key show "$verify_dir/pbs-guests.enc"
+  cat "$verify_dir/pbs-tls-fingerprint.txt"
+)
 ```
 
 Use the recovered key as `--encryption-key /secure/path/pbs-guests.enc` when adding the PVE storage. Compare the escrowed TLS fingerprint with the certificate on the surviving PBS VM before connecting. The original snapshots require the recovered client key. The TLS pin identifies the server presenting them. Use the same client key on the `pbs-normandy` storage, which has `--namespace normandy`.
 
 ## Schedule and retention
 
-| PVE job | Guests | Schedule | PBS retention |
+| PVE job | Guests | Schedule | Retention |
 |---|---|---|---|
 | `nightly-pbs-guests` | All guests and templates except PBS VM 109 and Normandy VM 202 | Daily 02:30 | Seven daily and four weekly points in the root namespace. Prune daily at 03:30. |
 | `weekly-pbs-normandy` | VM 202 system disk | Sunday 03:15 | Four weekly and three monthly points in `normandy`. Prune Sunday at 04:00. |
+| `weekly-nas-pbs-os` | VM 109 OS and EFI disks | Sunday 05:30 | Four weekly archives on `nas-backup`, independent of PBS. |
 
-Both jobs request snapshot mode and leave pruning to PBS. PBS verifies new and expiring snapshots across both namespaces on Saturday at 04:30 with four read threads, revisiting prior successes after 30 days. GC runs Sunday at 04:30. All times are in `America/Los_Angeles`. On December 9, after both restores and PBS verification, I enabled these schedules and disabled `nightly-all-guests`. Both PVE schedulers reported active, and both nodes could list both PBS storages. The legacy dump directory still measured 2,458,974,451,211 bytes including sidecars. The disabled legacy job is the rollback configuration. To roll back, disable `nightly-pbs-guests` and `weekly-pbs-normandy`, then enable `nightly-all-guests` with `pvesh set /cluster/backup/<job-id> --enabled <0|1>`. Recheck `pvesh get /cluster/backup` before the next 02:30 run.
+All jobs request snapshot mode. The two PBS jobs leave pruning to PBS. PBS verifies unverified snapshots across both namespaces on Saturday at 04:30 with four read threads and re-verifies snapshots after 30 days. GC runs Sunday at 04:30. All times are in `America/Los_Angeles`.
+
+The nightly PBS job uses sparse local `tank` for VM fleecing on both nodes. Available space at setup was about 1.30 TiB on proxmox-a and 519 GiB on proxmox-b. Proxmox-a's `local-lvm` had about 111 GiB free and the nightly job includes a 192 GiB VM disk. The Normandy job uses proxmox-b's `local-lvm`, with about 107 GiB free at setup for its 100 GiB system disk. Fleecing holds pre-write blocks on local storage while a backup catches up. During a NAS outage, the PBS datastore's hard NFS mount can stall. Running VM writes to backed-up blocks can continue while fleecing has capacity and local I/O works. If local space runs out, guest writes or the backup can still be affected. Fleecing applies only to VMs and cannot keep backups or restores available during the outage.
+
+The first independent OS archive was `nas-backup:backup/vzdump-qemu-109-2026_12_09-12_47_06.vma.zst` (681,073,145 bytes). The job included `scsi0` and `efidisk0` and skipped `scsi1` (`backup=no`).
+
+On December 9, both PBS schedules were enabled after the restores and PBS verification. The old `nightly-all-guests` job was disabled. Both PVE schedulers reported active, and both nodes could list both PBS storages. The legacy dump directory still measured 2,458,974,451,211 bytes including sidecars. The disabled legacy job is the rollback configuration. To roll back, disable `nightly-pbs-guests` and `weekly-pbs-normandy`, then enable `nightly-all-guests` with `pvesh set /cluster/backup/<job-id> --enabled <0|1>`. Recheck `pvesh get /cluster/backup` before the next 02:30 run.
 
 VM 202 has a rebuildable LUKS system disk. The incremental test reported 2.6 GiB dirty after 83 minutes, and ciphertext compresses poorly. Weekly system-disk snapshots reduce how many versions of those changed blocks stay live. The other disk is excluded with `backup=0`, and `normandy-backup.timer` separately captures application data daily. The namespace gives VM 202 its own retention policy while keeping chunk deduplication datastore-wide.
 
@@ -75,7 +113,7 @@ The two legacy sets occupied 1.97× the allocated space of the two PBS sets. The
 
 ## Restore drill
 
-I restored both second-pass snapshots to unused IDs on proxmox-b. I disabled automatic startup and removed the guests' NICs before booting them.
+The restore drill used both second-pass snapshots and unused VMIDs on proxmox-b. Automatic startup was disabled and the guests' NICs were removed before boot.
 
 ```sh
 qmrestore pbs-guests:backup/vm/102/2026-12-09T20:02:00Z 9102 \
@@ -95,13 +133,19 @@ pct exec 9110 -- ip link show
 
 Black Pearl's VM disk restore read 32 GiB in 69.91 seconds. The QEMU agent reported Debian 12 and only loopback. The healthcheck container restore processed 131.41 MiB in 1.8 seconds. The container booted Alpine 3.23.8 with only loopback. Both jobs used the saved client encryption key. Both test guests were removed after shutdown.
 
-The earlier restore of VM 108 to VMID 9108 on proxmox-a also completed its 16 GiB disk in 18.51 seconds. Its isolated boot returned `Guest agent did not answer on isolated boot` in the allotted time. I removed it and used Black Pearl for the successful OS-level VM check.
+The earlier restore of VM 108 to VMID 9108 on proxmox-a also completed its 16 GiB disk in 18.51 seconds. Its isolated boot returned `Guest agent did not answer on isolated boot` in the allotted time. The drill removed that guest and used Black Pearl for the successful OS-level VM check.
 
 ## Verification and cutover
 
 `proxmox-backup-manager verify-job run pve-verify` verified 32 snapshots across 16 groups in 35m 23s. It finished `TASK OK`. Verification job identifier: `UPID:pbs:00003301:00002936:00000021:6B19B40F:verificationjob:pve\x3apve\x2dverify:root@pam:`.
 
-`proxmox-backup-manager garbage-collection start pve` passed the atime safety check and finished `TASK OK`. It scanned 100,043 stored chunks and removed zero. After verification and GC, I moved the two VM 202 snapshots into `normandy` with PBS's `move-group` API. Both retained their verification status and the cluster token as owner. PVE listed 30 encrypted snapshots through `pbs-guests` and two through `pbs-normandy` before the schedule switch.
+`proxmox-backup-manager garbage-collection start pve` passed the atime safety check and finished `TASK OK`. It scanned 100,043 stored chunks and removed zero. After verification and GC, the two VM 202 snapshots were moved into `normandy` with PBS's `move-group` API. Both retained their verification status and the cluster token as owner. PVE listed 30 encrypted snapshots through `pbs-guests` and two through `pbs-normandy` before the schedule switch.
+
+## Follow-ups
+
+- Failure notifications are deferred. The existing relay accepts a shared bearer token over HTTP. Both PVE nodes have Nebula, but VM 109 only has a LAN interface. PBS needs an encrypted path to the relay or a scoped alternative before wiring both products to it.
+- Move `pbs-vm` to a dedicated NAS export restricted to the two PVE node IPs. Homelab currently has write and delete access to the image through the parent export.
+- The last successful phone delivery was November 23, 2026. Phone delivery repair is outside this rollout.
 
 ## Backblaze B2 plan
 
