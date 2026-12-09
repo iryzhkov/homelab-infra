@@ -100,7 +100,7 @@ openviking_local_release:
 # 40146155685, retained artifact 12581331195, published without a rebuild.
 # This is desired source state, not a receipt of homelab/native convergence.
 # The old a3e83c5 image remains allowed for limited-only rollback; docs/jocasta.md.
-jocasta_image: git.ryzhkov.dev/igor/jocasta:3707213a5fc180e9822d49667776b8eb8d6b198e@sha256:33fa8460398097524d1bb89427bda283fe58e1ff3f6e425763b61e56a67b4330
+jocasta_image: git.ryzhkov.dev/igor/jocasta:bf73589884d615313fe5646a348914d8c4de410d@sha256:cc6a74e33764dec8668794459f92f43134e8ceb8dfe83bfb34d562c945227ebf
 
 # PREPARED conditional verifier selection. Native qualification is OPEN.
 # Keep off main until root passes actual laptop Codex AND Claude full managed
