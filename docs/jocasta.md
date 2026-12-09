@@ -27,7 +27,24 @@ needed here. SQLite-aware immutable recovery points live under
 All document content and history are in the database; Docker images and
 credentials alone are not a recovery copy.
 
-## Current search release
+## Current release: schema 3 revision storage
+
+Jocasta source `bf73589884d615313fe5646a348914d8c4de410d` stores revision
+history as zstd deltas against the previous revision, with a full keyframe
+every 32 revisions, and makes the search index contentless. Revision numbers,
+`jocasta:ID@REVISION` references and history reads are unchanged; every read is
+checked against the stored content hash. On first start the image writes a
+`jocasta.db.pre-v3.<timestamp>.db` copy, migrates (about 10 minutes for the
+3.1 GB database, which shrinks to about 225 MB) and only then serves. Rolling
+back to an older image needs that copy or a schema 2 recovery point, because
+older binaries refuse schema 3. Exact-head CI run 48395777335 passed; PR 7
+merged as `63c84b12fc84f1ddbd63515ae678ef5f214a5842` with an identical tree.
+The retained CI image archive SHA256 is
+`0904aef69c75c82fa46ff277a1afe7fa1adbda623cf8a812d21d5d61e0f7699b`, published
+without a rebuild with registry digest
+`sha256:cc6a74e33764dec8668794459f92f43134e8ceb8dfe83bfb34d562c945227ebf`.
+
+## Previous search release
 
 Jocasta v0.1.7 fixes separated path-word candidate matching, including degraded
 index operation, archived names and limited project scans. Source

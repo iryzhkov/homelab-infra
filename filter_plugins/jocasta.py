@@ -29,13 +29,14 @@ KNOWN_KEYS = ("JOCASTA_IMAGE",) + MCP_KEYS + OPERATOR_KEYS
 # 37ce657 has no MCP support and is still refused.
 MCP_IMAGE_REVISIONS = frozenset({"a3e83c55e73661fc50d92a9ca328236a86f291fd"})
 
-# Path-word search source, Jocasta v0.1.7: exact-head CI 43252245885 SUCCESS.
+# Schema 3 revision storage source (delta-encoded history, contentless search):
+# exact-head CI 48395777335 SUCCESS, merged as 63c84b1 with an identical tree.
 # The retained CI image was published without a rebuild; see docs/jocasta.md.
 # These are source/image receipts, not native/runtime qualification or authority
 # to apply. Require this exact published tag/digest even with operator trust off.
-OPERATOR_IMAGE_REVISIONS = frozenset({"3707213a5fc180e9822d49667776b8eb8d6b198e"})
+OPERATOR_IMAGE_REVISIONS = frozenset({"bf73589884d615313fe5646a348914d8c4de410d"})
 OPERATOR_IMAGE_REPOSITORY = "git.ryzhkov.dev/igor/jocasta"
-OPERATOR_IMAGE_PIN = "git.ryzhkov.dev/igor/jocasta:3707213a5fc180e9822d49667776b8eb8d6b198e@sha256:33fa8460398097524d1bb89427bda283fe58e1ff3f6e425763b61e56a67b4330"
+OPERATOR_IMAGE_PIN = "git.ryzhkov.dev/igor/jocasta:bf73589884d615313fe5646a348914d8c4de410d@sha256:cc6a74e33764dec8668794459f92f43134e8ceb8dfe83bfb34d562c945227ebf"
 OPERATOR_ISSUER = "https://auth.ryzhkov.dev/application/o/jocasta-laptop-interactive/"
 OPERATOR_JWKS = OPERATOR_ISSUER + "jwks/"
 OPERATOR_CLIENT_ID = "jocasta-laptop-interactive"
