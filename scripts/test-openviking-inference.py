@@ -906,6 +906,100 @@ esac
         play = yaml.safe_load((ROOT / "playbooks/ov-inference.yml").read_text())[1]
         self.assertEqual((play["hosts"], play["tags"], play["serial"]), ("swarm_workers", ["runtimes-start"], 1))
 
+    def run_ingress_check(self, locked_polls=0, leaderless_polls=0, task=True, health="healthy",
+                          port="open", force_fixes=True, attempts=5, probes=3):
+        """Run the real ingress check against stub docker and curl; return result and forces."""
+        root = Path(tempfile.mkdtemp(dir=HOME))
+        self.addCleanup(shutil.rmtree, root)
+        (root / "polls").write_text(str(locked_polls))
+        (root / "leaderless").write_text(str(leaderless_polls))
+        (root / "health").write_text(health)
+        (root / "port").write_text(port)
+        (root / "fixes").write_text("yes" if force_fixes else "no")
+        if task:
+            (root / "task").write_text("abc123")
+        docker = root / "docker"
+        docker.write_text("""#!/bin/sh
+cd "$STUB_ROOT" || exit 9
+case $1 in
+  info)
+    n=$(cat polls)
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) >polls; echo locked; else echo active; fi ;;
+  service)
+    [ "$(cat polls)" -eq 0 ] || echo "$1 $2" >>called-while-locked
+    n=$(cat leaderless)
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) >leaderless; exit 1; fi
+    case $2 in
+      inspect) echo svcid ;;
+      update)
+        echo forced >>forces
+        if [ "$(cat fixes)" = yes ]; then echo open >port; fi ;;
+    esac ;;
+  ps) [ -f task ] && cat task ;;
+  inspect) cat health ;;
+esac
+""")
+        docker.chmod(0o755)
+        curl = root / "curl"
+        curl.write_text("""#!/bin/sh
+cd "$STUB_ROOT" || exit 9
+echo probe >>probes
+[ "$(cat port)" = open ] || exit 7
+""")
+        curl.chmod(0o755)
+        result = subprocess.run(
+            ["sh", str(STACK / "files/openviking-ingress-check"), "openviking_openviking", "1933"],
+            env={"PATH": f"{root}:{os.environ['PATH']}", "STUB_ROOT": str(root),
+                 "OPENVIKING_CHECK_INTERVAL": "0", "OPENVIKING_CHECK_ATTEMPTS": str(attempts),
+                 "OPENVIKING_CHECK_PROBES": str(probes)},
+            capture_output=True, text=True, timeout=30)
+        self.assertFalse((root / "called-while-locked").exists())
+        forces = root / "forces"
+        probed = root / "probes"
+        return (result, len(forces.read_text().split()) if forces.exists() else 0,
+                len(probed.read_text().split()) if probed.exists() else 0)
+
+    def test_ingress_check_leaves_an_answering_port_alone(self):
+        result, forces, probes = self.run_ingress_check(locked_polls=3, leaderless_polls=4)
+        self.assertEqual((result.returncode, forces, probes), (0, 0, 1), result.stderr)
+        self.assertIn("port 1933 answers", result.stdout)
+
+    def test_ingress_check_forces_one_update_when_the_port_refuses(self):
+        result, forces, probes = self.run_ingress_check(port="refused")
+        self.assertEqual((result.returncode, forces), (0, 1), result.stderr)
+        self.assertEqual(probes, 4)  # three refused probes, then one after the update
+        self.assertIn("answers after the forced update", result.stdout)
+
+    def test_ingress_check_fails_without_looping_when_the_update_does_not_help(self):
+        result, forces, probes = self.run_ingress_check(port="refused", force_fixes=False)
+        self.assertEqual((result.returncode, forces, probes), (1, 1, 6), result.stderr)
+        self.assertIn("still refuses", result.stderr)
+
+    def test_ingress_check_does_nothing_on_a_node_without_the_task(self):
+        result, forces, probes = self.run_ingress_check(task=False, port="refused")
+        self.assertEqual((result.returncode, forces, probes), (0, 0, 0), result.stderr)
+        self.assertIn("no task on this node", result.stdout)
+
+    def test_ingress_check_waits_for_health_before_probing(self):
+        result, forces, probes = self.run_ingress_check(health="starting", port="refused")
+        self.assertEqual((result.returncode, forces, probes), (1, 0, 0), result.stderr)
+        self.assertIn("never became healthy", result.stderr)
+
+    def test_ingress_check_unit_follows_every_docker_start_without_restarting(self):
+        unit = (STACK / "files/openviking-ingress-check.service").read_text()
+        for line in ("After=docker.service", "PartOf=docker.service", "WantedBy=docker.service",
+                     "Type=exec", "Restart=no",
+                     "ExecStart=/usr/local/sbin/openviking-ingress-check openviking_openviking 1933"):
+            self.assertIn(line + "\n", unit)
+        stack = (STACK / "stack.yml").read_text()
+        # The unit names the service and port the stack publishes.
+        self.assertIn("\n  openviking:\n", stack)
+        self.assertIn('- "1933:1933"', stack)
+        prepare = yaml.safe_load((STACK / "runtimes-start-prepare.yml").read_text())
+        units = [task["ansible.builtin.systemd_service"]["name"] for task in prepare
+                 if "ansible.builtin.systemd_service" in task]
+        self.assertEqual(units, ["openviking-runtimes-start.service", "openviking-ingress-check.service"])
+
     def test_pc_preflight_preserves_game_and_generation(self):
         local = {"name": "local:latest", "size_vram": 6_000_000_000, "digest": "stable"}
         self.assertFalse(pc.check([local], 3072)["embedding_loaded"])

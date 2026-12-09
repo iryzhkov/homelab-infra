@@ -1,0 +1,87 @@
+#!/bin/sh
+# Repair the OpenViking service's published port after a Docker daemon start.
+#
+# After homelab rebooted on 2026-12-02 and again on 2026-12-09, the
+# openviking_openviking task came back running and healthy, but its published
+# port refused connections on every node until the service was force-updated.
+# The task had started while the Swarm was still locked or electing a leader,
+# and Docker logged "network ... not found" for the openviking-providers overlay
+# while adding service bindings, so the task never got its ingress binding.
+# Nothing retries that, and a replica count or health check does not show it.
+#
+# This waits for the unlock and a working Swarm leader, waits for the service's
+# task on this node to be healthy, and probes the published port on loopback.
+# Only when the port still refuses after a grace period does it force-update the
+# service once, which recreates the task and its binding. A node that does not
+# run the task does nothing, so only one node ever acts.
+set -u
+
+interval=${OPENVIKING_CHECK_INTERVAL:-5}
+attempts=${OPENVIKING_CHECK_ATTEMPTS:-60}
+probes=${OPENVIKING_CHECK_PROBES:-12}
+
+[ "$#" -eq 2 ] || { echo "usage: openviking-ingress-check SERVICE PORT" >&2; exit 2; }
+service=$1
+port=$2
+
+until [ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = active ]; do
+    sleep "$interval"
+done
+
+# A manager without a leader answers every service call with an error.
+until docker service inspect --format '{{.ID}}' "$service" >/dev/null 2>&1; do
+    sleep "$interval"
+done
+
+# The task's container on this node; it can take a while to be scheduled.
+tries=0
+while :; do
+    container=$(docker ps --quiet --filter "label=com.docker.swarm.service.name=$service" 2>/dev/null | head -n 1)
+    [ -n "$container" ] && break
+    tries=$((tries + 1))
+    if [ "$tries" -ge "$attempts" ]; then
+        echo "$service: no task on this node, nothing to check"
+        exit 0
+    fi
+    sleep "$interval"
+done
+
+tries=0
+until [ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}' "$container" 2>/dev/null)" = healthy ]; do
+    tries=$((tries + 1))
+    [ "$tries" -lt "$attempts" ] || { echo "$service: task never became healthy" >&2; exit 1; }
+    sleep "$interval"
+done
+
+# curl exit 7 is a refused connection and 28 a timeout. Any HTTP answer at all,
+# even an error status, means the port is bound.
+port_answers() {
+    n=0
+    while :; do
+        curl --silent --output /dev/null --max-time 5 "http://127.0.0.1:$port/"
+        case $? in
+            7|28) ;;
+            *) return 0 ;;
+        esac
+        n=$((n + 1))
+        [ "$n" -lt "$probes" ] || return 1
+        sleep "$interval"
+    done
+}
+
+if port_answers; then
+    echo "$service: port $port answers"
+    exit 0
+fi
+
+echo "$service: task is healthy but port $port refuses; forcing a service update"
+if ! docker service update --force --detach=false --quiet "$service" >/dev/null; then
+    echo "$service: forced update failed" >&2
+    exit 1
+fi
+if port_answers; then
+    echo "$service: port $port answers after the forced update"
+    exit 0
+fi
+echo "$service: port $port still refuses after the forced update" >&2
+exit 1

@@ -338,6 +338,18 @@ for the unlock after every daemon start and starts the containers whose start
 failed. A container stopped on purpose stays stopped. Install or update only that
 unit with `ansible-playbook playbooks/ov-inference.yml --tags runtimes-start`.
 
+After the homelab reboots of 2026-12-02 and 2026-12-09, `openviking_openviking`
+was running and healthy but port 1933 refused connections on every node until
+`docker service update --force openviking_openviking`. Its task had started while
+the Swarm was locked or electing a leader, and Docker logged the
+`openviking-providers` network as not found while adding service bindings, so the
+task never received its ingress binding. `openviking-ingress-check.service`, installed
+by the same tag, waits after every daemon start for the unlock, a Swarm leader and a
+healthy task on its own node, then probes port 1933 on loopback. If the port still
+refuses after about a minute it force-updates the service once and probes again; a
+port that still refuses leaves the unit failed. A node that does not run the task
+does nothing.
+
 The PC runtime is provisioned by `ansible-playbook playbooks/ov-pc-embeddings.yml`.
 It copies the pinned blobs by digest from the PC's existing model store into
 /var/lib/ollama-ov-embeddings, runs as the ollama user, never touches the main
