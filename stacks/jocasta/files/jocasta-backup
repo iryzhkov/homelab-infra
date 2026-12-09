@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""Online SQLite snapshots: local scratch, integrity check, atomic NAS publication."""
+"""Online SQLite snapshots: local scratch, integrity check, atomic NAS publication.
+
+Recovery points are zstd files (`zstd -d` restores them; no special flags).
+A snapshot byte-identical to the previous recovery point is published as a
+hard link to it instead of a second copy, and each daily point is a hard link
+to that hour's file. Points written before 2026-12 are gzip files; they rotate
+out normally, or `--transcode-legacy` converts them losslessly.
+"""
 import argparse
 import datetime
 import fcntl
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +20,12 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+
+SUFFIXES = (".sqlite3.zst", ".sqlite3.gz")
+# Level 9 with a 128 MiB long-distance window: within zstd's default
+# decompression limit, so a restore needs no --long or --memory flag.
+ZSTD = ["zstd", "-q", "-9", "--long=27", "-T0"]
+LATEST = "latest.json"
 
 
 def require_nas(mount, destination):
@@ -47,59 +61,203 @@ def snapshot(database, plain):
         source.close()
 
 
-def publish(plain, directory, name):
+def digest_stream(stream):
+    h = hashlib.sha256()
+    for block in iter(lambda: stream.read(1 << 20), b""):
+        h.update(block)
+    return h.hexdigest()
+
+
+def digest(path):
+    with open(path, "rb") as f:
+        return digest_stream(f)
+
+
+def unpacked_digest(packed):
+    """Digest of what a restore of `packed` produces."""
+    if packed.name.endswith(".gz"):
+        with gzip.open(packed, "rb") as f:
+            return digest_stream(f)
+    with subprocess.Popen(["zstd", "-q", "-d", "-c", str(packed)], stdout=subprocess.PIPE) as p:
+        result = digest_stream(p.stdout)
+    if p.returncode != 0:
+        raise RuntimeError("zstd could not decompress " + packed.name)
+    return result
+
+
+def fsync_directory(directory):
+    descriptor = os.open(directory, os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def publish(plain, directory, name, expected, link_from=None):
+    """Atomically publish `plain` as directory/name.
+
+    With link_from, an existing recovery point whose restore is `expected`
+    (the sha256 of `plain`) is hard-linked instead of written again.
+    Otherwise `plain` is compressed and the compressed file is decompressed
+    and compared with `expected` before it becomes visible.
+    """
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     partial = directory / (name + ".partial")
+    target = directory / name
     try:
-        with open(plain, "rb") as source, open(partial, "wb") as output:
-            os.chmod(partial, 0o600)
-            with gzip.GzipFile(fileobj=output, mode="wb") as packed:
-                shutil.copyfileobj(source, packed)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(partial, directory / name)
-        descriptor = os.open(directory, os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        partial.unlink(missing_ok=True)
+        if link_from is not None:
+            os.link(link_from, partial)
+        else:
+            with open(partial, "wb") as output:
+                os.chmod(partial, 0o600)
+                subprocess.run(ZSTD + ["-c", str(plain)], stdout=output, check=True)
+                output.flush()
+                os.fsync(output.fileno())
+            if unpacked_digest(partial) != expected:
+                raise RuntimeError("compressed recovery point does not restore to the snapshot")
+        os.replace(partial, target)
+        # A linked point shares its inode; its mtime records this publication.
+        os.utime(target)
+        fsync_directory(directory)
     finally:
         partial.unlink(missing_ok=True)
+    return target
+
+
+def points(directory):
+    return [p for p in directory.glob("*.sqlite3.*") if p.name.endswith(SUFFIXES)]
 
 
 def prune(directory, keep):
-    for stale in sorted(directory.glob("*.sqlite3.gz"), reverse=True)[keep:]:
+    # Names start with the UTC timestamp, so name order is age order across suffixes.
+    for stale in sorted(points(directory), key=lambda p: p.name, reverse=True)[keep:]:
         stale.unlink()
 
 
+def stem(path):
+    for suffix in SUFFIXES:
+        if path.name.endswith(suffix):
+            return path.name[:-len(suffix)]
+    raise ValueError(path.name)
+
+
+def read_latest(destination):
+    try:
+        latest = json.loads((destination / LATEST).read_text())
+        path = destination / latest["path"]
+        return latest["sha256"], path if path.is_file() else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None
+
+
+def write_latest(destination, sha256, path):
+    partial = destination / (LATEST + ".partial")
+    partial.write_text(json.dumps({"sha256": sha256, "path": str(path.relative_to(destination))}))
+    os.replace(partial, destination / LATEST)
+
+
 def check_freshness(destination):
-    snapshots = list((Path(destination) / "hourly").glob("*.sqlite3.gz"))
+    snapshots = points(Path(destination) / "hourly")
     if not snapshots or time.time() - max(p.stat().st_mtime for p in snapshots) > 7200:
         raise RuntimeError("Jocasta NAS recovery point is missing or older than two hours")
 
 
+LOCK = "/run/lock/jocasta-backup.lock"
+
+
+def locked(wait):
+    """Serialize writers of the destination, waiting up to `wait` seconds."""
+    lock = open(LOCK, "w")
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if time.monotonic() > deadline:
+                lock.close()
+                raise
+            time.sleep(5)
+
+
+def transcode_legacy(destination):
+    """Replace each gzip recovery point with a zstd one that restores identically.
+
+    Every new file is decompressed and compared with the decompressed gzip
+    before the gzip file is removed; identical points become hard links. The
+    lock is held per file, so hourly backups keep running meanwhile.
+    """
+    published = {}
+    converted = linked = 0
+    for directory in (destination / "hourly", destination / "daily"):
+        for packed in sorted(directory.glob("*.sqlite3.gz")):
+            with locked(3600):
+                outcome = transcode_one(directory, packed, published)
+            converted += outcome == "converted"
+            linked += outcome == "linked"
+    print(f"transcoded {converted} gzip recovery points and linked {linked} identical ones")
+
+
+def transcode_one(directory, packed, published):
+    if not packed.exists():
+        return "rotated"  # pruned by an hourly run since the listing
+    mtime = packed.stat().st_mtime
+    with tempfile.TemporaryDirectory(prefix="jocasta-transcode-") as scratch:
+        plain = Path(scratch) / "jocasta.sqlite3"
+        with gzip.open(packed, "rb") as source, open(plain, "wb") as output:
+            shutil.copyfileobj(source, output, 1 << 20)
+        expected = digest(plain)
+        source = published.get(expected)
+        if source is not None and not source.exists():
+            source = None
+        target = publish(plain, directory, stem(packed) + ".sqlite3.zst", expected, link_from=source)
+    if source is None:
+        published[expected] = target
+        os.utime(target, (mtime, mtime))
+    if unpacked_digest(target) != expected:
+        raise RuntimeError("transcoded recovery point does not restore identically")
+    packed.unlink()
+    fsync_directory(directory)
+    return "converted" if source is None else "linked"
+
+
 def run(args):
     require_nas(args.mount, args.destination)
+    destination = Path(args.destination)
     if args.check_freshness:
-        check_freshness(args.destination)
+        check_freshness(destination)
         print("Jocasta NAS recovery point is fresh")
         return
+    if args.transcode_legacy:
+        transcode_legacy(destination)
+        return
+    with locked(1800):
+        backup(args, destination)
+
+
+def backup(args, destination):
     database = Path(args.database)
     if not database.is_file():
         raise RuntimeError("source database does not exist")
     if shutil.disk_usage(tempfile.gettempdir()).free < database.stat().st_size + 1024**3:
         raise RuntimeError("insufficient local scratch space")
-    destination = Path(args.destination)
     now = datetime.datetime.now(datetime.timezone.utc)
     with tempfile.TemporaryDirectory(prefix="jocasta-backup-") as scratch:
         plain = Path(scratch) / "jocasta.sqlite3"
         snapshot(database, plain)
+        expected = digest(plain)
+        previous_digest, previous = read_latest(destination)
+        if previous_digest != expected or previous is None or unpacked_digest(previous) != expected:
+            previous = None
         # Recheck immediately before touching the destination.
         require_nas(args.mount, args.destination)
-        publish(plain, destination / "hourly", now.strftime("%Y-%m-%dT%H%M%SZ.sqlite3.gz"))
-        daily = now.strftime("%Y-%m-%d.sqlite3.gz")
-        if not (destination / "daily" / daily).exists():
-            publish(plain, destination / "daily", daily)
+        hourly = publish(plain, destination / "hourly", now.strftime("%Y-%m-%dT%H%M%SZ.sqlite3.zst"),
+                         expected, link_from=previous)
+        write_latest(destination, expected, hourly)
+        daily = now.strftime("%Y-%m-%d")
+        if not any((destination / "daily" / (daily + s)).exists() for s in SUFFIXES):
+            publish(plain, destination / "daily", daily + ".sqlite3.zst", expected, link_from=hourly)
         prune(destination / "hourly", 48)
         prune(destination / "daily", 30)
     print("Jocasta backup verified and published to NAS at " + now.isoformat())
@@ -112,20 +270,21 @@ def main():
     parser.add_argument("--destination", required=True)
     parser.add_argument("--mount", required=True)
     parser.add_argument("--check-freshness", action="store_true")
+    parser.add_argument("--transcode-legacy", action="store_true",
+                        help="convert existing gzip recovery points to verified zstd files")
     args = parser.parse_args()
-    # System service is single-instance; also serialize operator invocations.
-    with open("/run/lock/jocasta-backup.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            run(args)
-        except Exception:
-            # Do not send database content, credentials or arbitrary error bodies.
-            subprocess.run(["runuser", "-u", "iryzhkov", "--",
-                            "/home/iryzhkov/.local/bin/homelab-notify",
-                            "-t", "Jocasta NAS backup failed", "-p", "high",
-                            "-i", "jocasta-backup", "Check jocasta-backup.service on homelab"],
-                           check=False)
-            raise
+    # The system service is single-instance; writers of the destination
+    # (backups, transcoding) also serialize on LOCK.
+    try:
+        run(args)
+    except Exception:
+        # Do not send database content, credentials or arbitrary error bodies.
+        subprocess.run(["runuser", "-u", "iryzhkov", "--",
+                        "/home/iryzhkov/.local/bin/homelab-notify",
+                        "-t", "Jocasta NAS backup failed", "-p", "high",
+                        "-i", "jocasta-backup", "Check jocasta-backup.service on homelab"],
+                       check=False)
+        raise
 
 
 if __name__ == "__main__":

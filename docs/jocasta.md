@@ -298,8 +298,15 @@ the remaining access-token expiry tail.
 ## Backups and cold storage
 
 The root system timer jocasta-backup.timer runs hourly. It uses Python's
-SQLite online backup API to snapshot locally, checks integrity, compresses,
-then fsyncs and atomically publishes a NAS recovery point. It refuses an
+SQLite online backup API to snapshot locally, checks integrity, compresses
+with `zstd -9 --long=27`, decompresses the result and compares its SHA-256
+with the snapshot, then fsyncs and atomically publishes a NAS recovery point
+named `*.sqlite3.zst`. When the snapshot is byte-identical to the previous
+recovery point (recorded in /mnt/backup/jocasta/latest.json and re-verified
+before use), the new point is a hard link to it rather than another copy, and
+each daily point is a hard link to that hour's file. Linked points share one
+inode on the NAS, so they are one physical copy: deduplication trades that
+redundancy for space, and adjacent distinct points remain separate files. It refuses an
 absent/non-NFS mount, destination outside that mount, less than 10 GiB NAS
 headroom or inadequate local scratch space. A second mount check precedes
 publication. Source database and tokens have restrictive permissions; NAS
@@ -317,8 +324,25 @@ retrievable and discoverable by title/path. Reads do not unarchive them.
 sudo systemctl start jocasta-backup.service
 sudo systemctl status jocasta-backup.timer jocasta-backup.service
 sudo journalctl -u jocasta-backup.service --since yesterday
-sudo find /mnt/backup/jocasta/hourly -name '*.sqlite3.gz' -mmin -120
+sudo find /mnt/backup/jocasta/hourly -name '*.sqlite3.zst' -mmin -120
 ```
+
+Recovery points written before 2026-12-10 are gzip files (`*.sqlite3.gz`),
+one full copy each. Retention counts both formats by timestamp name. A one-shot
+conversion replaces them with zstd files that restore to identical bytes,
+verifying each before removing its gzip file and hard-linking identical points;
+it takes the backup lock per file, so hourly runs continue meanwhile:
+
+```sh
+sudo systemd-run --unit jocasta-transcode --wait /usr/local/sbin/jocasta-backup \
+  --database /home/iryzhkov/app/jocasta/data/jocasta.db \
+  --destination /mnt/backup/jocasta --mount /mnt/backup --transcode-legacy
+```
+
+The NAS export is not copied to Backblaze B2 today. A future offsite job
+should ship deduplicated points (for example the daily files, or a restic
+repository) rather than a file-by-file copy, which would upload every hard
+link as a separate object.
 
 An hourly timer targets at most one hour of lost writes while healthy.
 An independent hourly jocasta-backup-watch.timer checks freshness at minute45
@@ -332,7 +356,8 @@ recovery time rather than asserting that the target has been proven.
 Stop the service before replacing its database. Preserve the entire damaged
 data directory, including WAL/SHM, under a separate local recovery path.
 Select and record the backup UTC timestamp and possible write-loss window.
-Gunzip the snapshot onto local supported storage, run SQLite integrity_check,
+Decompress the snapshot onto local supported storage (`zstd -d -o DB FILE.sqlite3.zst`,
+or `gunzip -c` for an older `.gz` point), run SQLite integrity_check,
 and start an isolated instance of the same pinned image against that copy.
 Verify expected IDs/revisions, path aliases, historical content and search
 through an authorized client bound explicitly to that isolated instance.
@@ -348,7 +373,10 @@ separate restored copy. Keep the isolated instance out of production routing.
 Rebuild search only with the server stopped, using its reindex operation if
 necessary.
 
-Do not point SQLite at the NAS gzip file or at an NFS-uncompressed database.
+Do not point SQLite at the NAS compressed file or at an NFS-uncompressed database.
+A schema 2 recovery point (before Jocasta schema 3) is upgraded by the first
+start of a schema 3 server on the isolated copy; `jocastad reindex` and other
+maintenance commands refuse it until then.
 Do not overwrite a running database or discard the damaged copy. Reconcile
 clients for writes after the selected recovery point before reopening writes.
 Successful integrity_check alone does not prove application-level recovery.
