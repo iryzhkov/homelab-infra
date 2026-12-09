@@ -42,7 +42,7 @@ qm disk move <temporary-vmid> efidisk0 --target-vmid 109 --target-disk efidisk0
 qm set 109 --ide2 local-lvm:cloudinit
 ```
 
-If using a separate replacement config, first stop VM 109, run `qm set 109 --onboot 0` on its owning node, and detach `scsi1` with `qm set 109 --delete scsi1`. Remove any resulting `unusedN` reference by editing the stopped VM's config directly. Deleting an unused disk through PVE can delete the image itself. If the old config cannot be updated, use the fenced config move above. Attach the existing volume to the replacement with `backup=0`, discard, an I/O thread and serial `pbs-datastore`.
+If using a separate replacement config, first stop VM 109, run `qm set 109 --onboot 0` on its owning node, lift the VM's protection with `qm set 109 --protection 0` (PVE refuses to remove a drive from a protected VM), and detach `scsi1` with `qm set 109 --delete scsi1`. Remove any resulting `unusedN` reference by editing the stopped VM's config directly. Deleting an unused disk through PVE can delete the image itself. If the old config cannot be updated, use the fenced config move above. Attach the existing volume to the replacement with `backup=0`, discard, an I/O thread and serial `pbs-datastore`.
 
 Before starting PBS, check that `grep -lE '^[[:alnum:]]+: .*pbs-disks:109/vm-109-disk-0\.qcow2([,[:space:]]|$)' /etc/pve/nodes/*/qemu-server/*.conf` lists just the intended config. Reclaim `192.168.1.4` after the old instance is offline. Check that `/srv/pbs` is mounted and both PVE storages can list snapshots before re-enabling automatic startup. If using a new VMID, update the PBS guest exclusion and the NAS OS backup job.
 
