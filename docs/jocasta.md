@@ -324,8 +324,13 @@ retrievable and discoverable by title/path. Reads do not unarchive them.
 sudo systemctl start jocasta-backup.service
 sudo systemctl status jocasta-backup.timer jocasta-backup.service
 sudo journalctl -u jocasta-backup.service --since yesterday
-sudo find /mnt/backup/jocasta/hourly -name '*.sqlite3.zst' -mmin -120
+sudo ls /mnt/backup/jocasta/hourly | tail -3
 ```
+
+Point names carry their UTC time, and the freshness watch reads the newest
+name. Do not judge freshness by mtime: hard-linked points share an inode and
+its mtime. Publication never overwrites an existing name; a retried run is
+accepted only when the existing file restores to the same bytes.
 
 Recovery points written before 2026-12-10 are gzip files (`*.sqlite3.gz`),
 one full copy each. Retention counts both formats by timestamp name. A one-shot
@@ -334,7 +339,8 @@ verifying each before removing its gzip file and hard-linking identical points;
 it takes the backup lock per file, so hourly runs continue meanwhile:
 
 ```sh
-sudo systemd-run --unit jocasta-transcode --wait /usr/local/sbin/jocasta-backup \
+sudo systemd-run --unit jocasta-transcode --wait -p RequiresMountsFor=/mnt/backup \
+  /usr/local/sbin/jocasta-backup \
   --database /home/iryzhkov/app/jocasta/data/jocasta.db \
   --destination /mnt/backup/jocasta --mount /mnt/backup --transcode-legacy
 ```

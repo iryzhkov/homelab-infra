@@ -87,7 +87,6 @@ class BackupTest(unittest.TestCase):
         dailies = backup.points(self.root / "nas/daily")
         self.assertEqual(len(dailies), 1)
         self.assertEqual(dailies[0].stat().st_ino, first.stat().st_ino)
-        self.assertLess(time.time() - second.stat().st_mtime, 60)
         live.execute("INSERT INTO revisions VALUES('stable-id@8', x'00')")
         live.commit()
         time.sleep(1.1)
@@ -141,7 +140,9 @@ class BackupTest(unittest.TestCase):
             with gzip.open(path, "wb") as packed:
                 packed.write(states[state])
             os.utime(path, (1_700_000_000, 1_700_000_000))
-        backup.transcode_legacy(self.root / "nas")
+        with mock.patch.object(backup, "require_nas") as require_nas:
+            backup.transcode_legacy(self.root / "nas", "/")
+        self.assertEqual(require_nas.call_count, len(legacy))  # rechecked per file
         self.assertEqual(list((self.root / "nas").rglob("*.gz")), [])
         for name, state in legacy.items():
             path = self.root / "nas" / (name + ".sqlite3.zst")
@@ -166,14 +167,53 @@ class BackupTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             backup.check_freshness(self.root)
         (self.root / "hourly").mkdir()
+        taken = 1_789_000_000  # 2026-09-09T22:13:20Z
+        name = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime(taken))
         for suffix in backup.SUFFIXES:
-            snapshot = self.root / ("hourly/2026-09-16" + suffix)
+            snapshot = self.root / "hourly" / (name + suffix)
             snapshot.touch()
-            backup.check_freshness(self.root)
-            with mock.patch.object(backup.time, "time", return_value=snapshot.stat().st_mtime + 7201):
+            # Freshness follows the name: a shared inode's mtime is not evidence.
+            os.utime(snapshot, (taken + 86400, taken + 86400))
+            with mock.patch.object(backup.time, "time", return_value=taken + 7000):
+                backup.check_freshness(self.root)
+            with mock.patch.object(backup.time, "time", return_value=taken + 7201):
                 with self.assertRaises(RuntimeError):
                     backup.check_freshness(self.root)
             snapshot.unlink()
+
+    def test_publication_never_overwrites_a_different_point(self):
+        live = live_database(self.root / "live.db")
+        backup.snapshot(self.root / "live.db", self.root / "a.db")
+        live.execute("INSERT INTO revisions VALUES('stable-id@8', x'00')")
+        live.commit()
+        backup.snapshot(self.root / "live.db", self.root / "b.db")
+        a, b = backup.digest(self.root / "a.db"), backup.digest(self.root / "b.db")
+        point = backup.publish(self.root / "a.db", self.root / "nas", "p.sqlite3.zst", a)
+        inode = point.stat().st_ino
+        # A retried publication of the same bytes is accepted.
+        backup.publish(self.root / "a.db", self.root / "nas", "p.sqlite3.zst", a)
+        with self.assertRaises(RuntimeError):
+            backup.publish(self.root / "b.db", self.root / "nas", "p.sqlite3.zst", b)
+        self.assertEqual(point.stat().st_ino, inode)
+        self.assertEqual(backup.unpacked_digest(point), a)
+        # A damaged link source is caught before the new name appears.
+        damaged = self.root / "nas" / "damaged.sqlite3.zst"
+        damaged.write_bytes(point.read_bytes()[:-8])
+        with self.assertRaises(RuntimeError):
+            backup.publish(self.root / "a.db", self.root / "nas", "q.sqlite3.zst", a, link_from=damaged)
+        self.assertFalse((self.root / "nas" / "q.sqlite3.zst").exists())
+        live.close()
+
+    def test_prune_counts_an_interrupted_transcode_once(self):
+        nas = self.root / "nas"
+        nas.mkdir()
+        for hour in range(5):
+            (nas / ("2026-11-01T%02d0000Z.sqlite3.gz" % hour)).touch()
+        (nas / "2026-11-01T000000Z.sqlite3.zst").touch()  # twin of the oldest
+        backup.prune(nas, 5)
+        self.assertEqual(len(backup.points(nas)), 6)
+        backup.prune(nas, 4)
+        self.assertEqual(sorted(p.name for p in backup.points(nas))[0], "2026-11-01T010000Z.sqlite3.gz")
 
     def test_outside_mount_refused(self):
         with self.assertRaises(RuntimeError):

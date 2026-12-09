@@ -94,12 +94,14 @@ def fsync_directory(directory):
 
 
 def publish(plain, directory, name, expected, link_from=None):
-    """Atomically publish `plain` as directory/name.
+    """Publish `plain` as directory/name without overwriting anything.
 
-    With link_from, an existing recovery point whose restore is `expected`
-    (the sha256 of `plain`) is hard-linked instead of written again.
-    Otherwise `plain` is compressed and the compressed file is decompressed
-    and compared with `expected` before it becomes visible.
+    With link_from, an existing recovery point is hard-linked instead of
+    written again; otherwise `plain` is compressed. Either way the staged file
+    is decompressed and compared with `expected` (the sha256 of `plain`)
+    before it becomes visible. An existing directory/name is accepted only if
+    it restores to `expected` (a retried publication); a different existing
+    point is never replaced.
     """
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     partial = directory / (name + ".partial")
@@ -114,11 +116,14 @@ def publish(plain, directory, name, expected, link_from=None):
                 subprocess.run(ZSTD + ["-c", str(plain)], stdout=output, check=True)
                 output.flush()
                 os.fsync(output.fileno())
-            if unpacked_digest(partial) != expected:
-                raise RuntimeError("compressed recovery point does not restore to the snapshot")
-        os.replace(partial, target)
-        # A linked point shares its inode; its mtime records this publication.
-        os.utime(target)
+        if unpacked_digest(partial) != expected:
+            raise RuntimeError("staged recovery point does not restore to the snapshot")
+        try:
+            # link(2) fails if the name exists, unlike rename(2).
+            os.link(partial, target)
+        except FileExistsError:
+            if unpacked_digest(target) != expected:
+                raise RuntimeError("a different recovery point already exists as " + name)
         fsync_directory(directory)
     finally:
         partial.unlink(missing_ok=True)
@@ -130,9 +135,15 @@ def points(directory):
 
 
 def prune(directory, keep):
-    # Names start with the UTC timestamp, so name order is age order across suffixes.
-    for stale in sorted(points(directory), key=lambda p: p.name, reverse=True)[keep:]:
-        stale.unlink()
+    """Keep the newest `keep` timestamps. A timestamp present in both formats
+    (an interrupted transcode) counts once and keeps both files."""
+    groups = {}
+    for p in points(directory):
+        groups.setdefault(stem(p), []).append(p)
+    # Names start with the UTC timestamp, so name order is age order.
+    for name in sorted(groups, reverse=True)[keep:]:
+        for stale in groups[name]:
+            stale.unlink(missing_ok=True)
 
 
 def stem(path):
@@ -157,9 +168,19 @@ def write_latest(destination, sha256, path):
     os.replace(partial, destination / LATEST)
 
 
+def point_time(path):
+    """UTC time in an hourly point's name. Hard-linked points share an inode,
+    so the name, not the mtime, says when a point was taken."""
+    try:
+        return datetime.datetime.strptime(stem(path), "%Y-%m-%dT%H%M%SZ").replace(
+            tzinfo=datetime.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
 def check_freshness(destination):
-    snapshots = points(Path(destination) / "hourly")
-    if not snapshots or time.time() - max(p.stat().st_mtime for p in snapshots) > 7200:
+    times = [t for t in map(point_time, points(Path(destination) / "hourly")) if t is not None]
+    if not times or time.time() - max(times) > 7200:
         raise RuntimeError("Jocasta NAS recovery point is missing or older than two hours")
 
 
@@ -181,7 +202,7 @@ def locked(wait):
             time.sleep(5)
 
 
-def transcode_legacy(destination):
+def transcode_legacy(destination, mount):
     """Replace each gzip recovery point with a zstd one that restores identically.
 
     Every new file is decompressed and compared with the decompressed gzip
@@ -193,6 +214,7 @@ def transcode_legacy(destination):
     for directory in (destination / "hourly", destination / "daily"):
         for packed in sorted(directory.glob("*.sqlite3.gz")):
             with locked(3600):
+                require_nas(mount, destination)
                 outcome = transcode_one(directory, packed, published)
             converted += outcome == "converted"
             linked += outcome == "linked"
@@ -215,6 +237,8 @@ def transcode_one(directory, packed, published):
     if source is None:
         published[expected] = target
         os.utime(target, (mtime, mtime))
+    # publish verified the staged file; check the visible one before the
+    # gzip file, the only other copy of this point, is removed.
     if unpacked_digest(target) != expected:
         raise RuntimeError("transcoded recovery point does not restore identically")
     packed.unlink()
@@ -230,9 +254,10 @@ def run(args):
         print("Jocasta NAS recovery point is fresh")
         return
     if args.transcode_legacy:
-        transcode_legacy(destination)
+        transcode_legacy(destination, args.mount)
         return
-    with locked(1800):
+    # Ten minutes covers one transcoded file and fits the unit's 45-minute budget.
+    with locked(600):
         backup(args, destination)
 
 
@@ -248,8 +273,14 @@ def backup(args, destination):
         snapshot(database, plain)
         expected = digest(plain)
         previous_digest, previous = read_latest(destination)
-        if previous_digest != expected or previous is None or unpacked_digest(previous) != expected:
+        if previous_digest != expected or previous is None:
             previous = None
+        else:
+            try:
+                if unpacked_digest(previous) != expected:
+                    previous = None
+            except (OSError, RuntimeError):
+                previous = None  # an unreadable predecessor is only a dedupe miss
         # Recheck immediately before touching the destination.
         require_nas(args.mount, args.destination)
         hourly = publish(plain, destination / "hourly", now.strftime("%Y-%m-%dT%H%M%SZ.sqlite3.zst"),
