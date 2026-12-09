@@ -27,8 +27,8 @@ jobs:
           mkdir -p "$HOME" "$TMPDIR"
           printf 'HOME=%s\n' "$HOME" >>"$GITHUB_ENV"
           printf 'ANSIBLE_COLLECTIONS_PATH=%s\n' "$HOME/.ansible/collections" >>"$GITHUB_ENV"
-      - name: Install ShellCheck in the disposable CI container
-        run: apt-get update -qq && apt-get install -y --no-install-recommends shellcheck git
+      - name: Install ShellCheck and zstd in the disposable CI container
+        run: apt-get update -qq && apt-get install -y --no-install-recommends shellcheck git zstd
       - run: python3 scripts/test-upkeeper-drift.py
       - run: python3 scripts/test-authentik-drift.py
       - name: Test expiry declaration parser

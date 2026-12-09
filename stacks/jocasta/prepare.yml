@@ -51,6 +51,12 @@
   become: true
   no_log: true
 
+- name: Install zstd, which writes and restores Jocasta recovery points
+  ansible.builtin.package:
+    name: zstd
+    state: present
+  become: true
+
 - name: Install Jocasta operational tools
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../stacks/jocasta/files/{{ item }}"
