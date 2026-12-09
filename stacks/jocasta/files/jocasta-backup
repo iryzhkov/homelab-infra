@@ -48,10 +48,10 @@ def snapshot(database, plain):
     # Reads every page through SQLite's online backup API, never copies WAL files.
     source = sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     target = sqlite3.connect(plain)
-    deadline = time.monotonic() + 1800
+    deadline = time.monotonic() + 1200
     def progress(status, remaining, total):
         if time.monotonic() > deadline:
-            raise TimeoutError("online backup exceeded 30 minutes")
+            raise TimeoutError("online backup exceeded 20 minutes")
     try:
         source.backup(target, pages=256, progress=progress, sleep=0.1)
         if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):
@@ -203,10 +203,11 @@ def locked(wait):
 
 
 def transcode_legacy(destination, mount):
-    """Replace each gzip recovery point with a zstd one that restores identically.
+    """Add beside each gzip recovery point a zstd one that restores identically.
 
-    Every new file is decompressed and compared with the decompressed gzip
-    before the gzip file is removed; identical points become hard links. The
+    Identical points become hard links. The gzip files stay: removing them is
+    a separate, later step (remove_transcoded), so the NAS has long committed
+    the new files even if its export acknowledges writes asynchronously. The
     lock is held per file, so hourly backups keep running meanwhile.
     """
     published = {}
@@ -214,14 +215,37 @@ def transcode_legacy(destination, mount):
     for directory in (destination / "hourly", destination / "daily"):
         for packed in sorted(directory.glob("*.sqlite3.gz")):
             with locked(3600):
-                require_nas(mount, destination)
-                outcome = transcode_one(directory, packed, published)
+                outcome = transcode_one(directory, packed, published, mount, destination)
             converted += outcome == "converted"
             linked += outcome == "linked"
-    print(f"transcoded {converted} gzip recovery points and linked {linked} identical ones")
+    print(f"transcoded {converted} gzip recovery points and linked {linked} identical ones; "
+          "gzip files kept until --remove-transcoded-gzip")
 
 
-def transcode_one(directory, packed, published):
+def remove_transcoded(destination, mount, min_age=3600):
+    """Delete a gzip point only when its zstd twin is at least `min_age`
+    seconds old and restores to the same bytes."""
+    removed = kept = 0
+    for directory in (destination / "hourly", destination / "daily"):
+        for packed in sorted(directory.glob("*.sqlite3.gz")):
+            with locked(3600):
+                twin = directory / (stem(packed) + ".sqlite3.zst")
+                if (not packed.exists() or not twin.exists()
+                        or time.time() - twin.stat().st_ctime < min_age):
+                    kept += packed.exists()
+                    continue
+                with gzip.open(packed, "rb") as source:
+                    expected = digest_stream(source)
+                if unpacked_digest(twin) != expected:
+                    raise RuntimeError("zstd twin of " + packed.name + " does not restore identically")
+                require_nas(mount, destination)
+                packed.unlink()
+                fsync_directory(directory)
+                removed += 1
+    print(f"removed {removed} transcoded gzip recovery points; kept {kept}")
+
+
+def transcode_one(directory, packed, published, mount, destination):
     if not packed.exists():
         return "rotated"  # pruned by an hourly run since the listing
     mtime = packed.stat().st_mtime
@@ -233,16 +257,11 @@ def transcode_one(directory, packed, published):
         source = published.get(expected)
         if source is not None and not source.exists():
             source = None
+        require_nas(mount, destination)  # immediately before writing
         target = publish(plain, directory, stem(packed) + ".sqlite3.zst", expected, link_from=source)
     if source is None:
         published[expected] = target
         os.utime(target, (mtime, mtime))
-    # publish verified the staged file; check the visible one before the
-    # gzip file, the only other copy of this point, is removed.
-    if unpacked_digest(target) != expected:
-        raise RuntimeError("transcoded recovery point does not restore identically")
-    packed.unlink()
-    fsync_directory(directory)
     return "converted" if source is None else "linked"
 
 
@@ -256,8 +275,13 @@ def run(args):
     if args.transcode_legacy:
         transcode_legacy(destination, args.mount)
         return
-    # Ten minutes covers one transcoded file and fits the unit's 45-minute budget.
-    with locked(600):
+    if args.remove_transcoded_gzip:
+        remove_transcoded(destination, args.mount)
+        return
+    # Budget inside the unit's 45 minutes: 5 minutes for the lock (one
+    # transcoded file), 20 for the snapshot, the rest for compression,
+    # verification, NAS writes and the failure notification.
+    with locked(300):
         backup(args, destination)
 
 
@@ -302,7 +326,9 @@ def main():
     parser.add_argument("--mount", required=True)
     parser.add_argument("--check-freshness", action="store_true")
     parser.add_argument("--transcode-legacy", action="store_true",
-                        help="convert existing gzip recovery points to verified zstd files")
+                        help="add verified zstd twins beside existing gzip recovery points")
+    parser.add_argument("--remove-transcoded-gzip", action="store_true",
+                        help="delete gzip points whose verified zstd twin is at least an hour old")
     args = parser.parse_args()
     # The system service is single-instance; writers of the destination
     # (backups, transcoding) also serialize on LOCK.

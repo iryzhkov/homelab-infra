@@ -333,16 +333,20 @@ its mtime. Publication never overwrites an existing name; a retried run is
 accepted only when the existing file restores to the same bytes.
 
 Recovery points written before 2026-12-10 are gzip files (`*.sqlite3.gz`),
-one full copy each. Retention counts both formats by timestamp name. A one-shot
-conversion replaces them with zstd files that restore to identical bytes,
-verifying each before removing its gzip file and hard-linking identical points;
-it takes the backup lock per file, so hourly runs continue meanwhile:
+one full copy each. Retention counts both formats by timestamp name, a
+gzip/zstd pair as one point. Conversion is two steps, taking the backup lock
+per file so hourly runs continue. `--transcode-legacy` adds beside each gzip
+file a verified zstd twin (identical points become hard links) and deletes
+nothing. At least an hour later, `--remove-transcoded-gzip` deletes each gzip
+file whose twin is that old and still restores to the same bytes, so the NAS
+has committed the twin even if its export acknowledges writes asynchronously:
 
 ```sh
 sudo systemd-run --unit jocasta-transcode --wait -p RequiresMountsFor=/mnt/backup \
   /usr/local/sbin/jocasta-backup \
   --database /home/iryzhkov/app/jocasta/data/jocasta.db \
   --destination /mnt/backup/jocasta --mount /mnt/backup --transcode-legacy
+# an hour or more later, the same command with --remove-transcoded-gzip
 ```
 
 The NAS export is not copied to Backblaze B2 today. A future offsite job

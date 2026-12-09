@@ -142,7 +142,12 @@ class BackupTest(unittest.TestCase):
             os.utime(path, (1_700_000_000, 1_700_000_000))
         with mock.patch.object(backup, "require_nas") as require_nas:
             backup.transcode_legacy(self.root / "nas", "/")
-        self.assertEqual(require_nas.call_count, len(legacy))  # rechecked per file
+            self.assertEqual(require_nas.call_count, len(legacy))  # rechecked per file
+            # Transcoding keeps every gzip file; removal waits for the twins to age.
+            self.assertEqual(len(list((self.root / "nas").rglob("*.gz"))), len(legacy))
+            backup.remove_transcoded(self.root / "nas", "/")
+            self.assertEqual(len(list((self.root / "nas").rglob("*.gz"))), len(legacy))
+            backup.remove_transcoded(self.root / "nas", "/", min_age=0)
         self.assertEqual(list((self.root / "nas").rglob("*.gz")), [])
         for name, state in legacy.items():
             path = self.root / "nas" / (name + ".sqlite3.zst")
