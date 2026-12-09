@@ -231,6 +231,7 @@ class StackTest(unittest.TestCase):
             "JOCASTA_TOKENS_FILE": "/run/secrets/jocasta-tokens.json",
             "JOCASTA_MAX_STORAGE_BYTES": "10737418240",
             "JOCASTA_MIN_FREE_BYTES": "5368709120",
+            "SQLITE_TMPDIR": "/data",
             **{key: "${%s:-}" % key for key in jocasta.MCP_KEYS + jocasta.OPERATOR_KEYS},
         })
 
