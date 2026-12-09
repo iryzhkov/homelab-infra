@@ -338,8 +338,11 @@ gzip/zstd pair as one point. Conversion is two steps, taking the backup lock
 per file so hourly runs continue. `--transcode-legacy` adds beside each gzip
 file a verified zstd twin (identical points become hard links) and deletes
 nothing. At least an hour later, `--remove-transcoded-gzip` deletes each gzip
-file whose twin is that old and still restores to the same bytes, so the NAS
-has committed the twin even if its export acknowledges writes asynchronously:
+file whose twin is that old by the NAS's own clock (a probe file's ctime, so
+client clock skew cannot shorten the wait), has been flushed with fsync, and
+still restores to the same bytes, so the NAS has committed the twin even if
+its export acknowledges writes asynchronously. A run killed by the unit's
+timeout still sends the failure notification, because SIGTERM is handled:
 
 ```sh
 sudo systemd-run --unit jocasta-transcode --wait -p RequiresMountsFor=/mnt/backup \

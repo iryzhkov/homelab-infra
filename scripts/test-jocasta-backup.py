@@ -142,7 +142,8 @@ class BackupTest(unittest.TestCase):
             os.utime(path, (1_700_000_000, 1_700_000_000))
         with mock.patch.object(backup, "require_nas") as require_nas:
             backup.transcode_legacy(self.root / "nas", "/")
-            self.assertEqual(require_nas.call_count, len(legacy))  # rechecked per file
+            # rechecked per file, before staging and before the point is visible
+            self.assertEqual(require_nas.call_count, 2 * len(legacy))
             # Transcoding keeps every gzip file; removal waits for the twins to age.
             self.assertEqual(len(list((self.root / "nas").rglob("*.gz"))), len(legacy))
             backup.remove_transcoded(self.root / "nas", "/")
@@ -159,6 +160,19 @@ class BackupTest(unittest.TestCase):
         self.assertNotEqual(inode("hourly/2026-11-01T000000Z"), inode("hourly/2026-11-01T020000Z"))
         self.assertEqual((self.root / "nas/hourly/2026-11-01T020000Z.sqlite3.zst").stat().st_mtime, 1_700_000_000)
         live.close()
+
+    def test_mount_lost_after_the_hour_writes_no_daily_point(self):
+        live = live_database(self.root / "live.db")
+        self.addCleanup(live.close)
+        args = types.SimpleNamespace(database=str(self.root / "live.db"), mount="/",
+                                     destination=str(self.root / "nas"))
+        lost = [None, None, RuntimeError("NAS mount is missing")]
+        with mock.patch.object(backup, "require_nas", side_effect=lost) as require_nas:
+            with self.assertRaises(RuntimeError):
+                backup.backup(args, self.root / "nas")
+        self.assertEqual(require_nas.call_count, 3)
+        self.assertEqual(len(list((self.root / "nas" / "hourly").glob("*.zst"))), 1)
+        self.assertEqual(list((self.root / "nas" / "daily").glob("*")), [])
 
     def test_missing_mount_does_not_create_destination(self):
         destination = self.root / "absent/jocasta"
