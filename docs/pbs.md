@@ -76,6 +76,7 @@ Use the recovered key as `--encryption-key /secure/path/pbs-guests.enc` when add
 | `nightly-pbs-guests` | All guests and templates except PBS VM 109 and Normandy VM 202 | Daily 02:30 | Seven daily and four weekly points in the root namespace. Prune daily at 03:30. |
 | `weekly-pbs-normandy` | VM 202 system disk | Sunday 03:15 | Four weekly and three monthly points in `normandy`. Prune Sunday at 04:00. |
 | `weekly-nas-pbs-os` | VM 109 OS and EFI disks | Sunday 05:30 | Four weekly archives on `nas-backup`, independent of PBS. |
+| PBS `pve-to-b2` | Encrypted snapshots in `pve`, all namespaces | Daily 06:00 | Separate prune jobs on `pve-b2` with the same policies. See [Backblaze B2 offsite copy](#backblaze-b2-offsite-copy). |
 
 All jobs request snapshot mode. The two PBS jobs leave pruning to PBS. PBS verifies unverified snapshots across both namespaces on Saturday at 04:30 with four read threads and re-verifies snapshots after 30 days. GC runs Sunday at 04:30. All times are in `America/Los_Angeles`.
 
@@ -83,7 +84,7 @@ The nightly PBS job uses sparse local `tank` for VM fleecing on both nodes. Avai
 
 The first independent OS archive was `nas-backup:backup/vzdump-qemu-109-2026_12_09-12_47_06.vma.zst` (681,073,145 bytes). The job included `scsi0` and `efidisk0` and skipped `scsi1` (`backup=no`).
 
-On December 9, both PBS schedules were enabled after the restores and PBS verification. The old `nightly-all-guests` job was disabled. Both PVE schedulers reported active, and both nodes could list both PBS storages. The legacy dump directory still measured 2,458,974,451,211 bytes including sidecars. The disabled legacy job is the rollback configuration. To roll back, disable `nightly-pbs-guests` and `weekly-pbs-normandy`, then enable `nightly-all-guests` with `pvesh set /cluster/backup/<job-id> --enabled <0|1>`. Recheck `pvesh get /cluster/backup` before the next 02:30 run.
+On December 9, both PBS schedules were enabled after the restores and PBS verification. The old `nightly-all-guests` job was disabled. Both PVE schedulers reported active, and both nodes could list both PBS storages. At that point, the legacy dump directory measured 2,458,974,451,211 bytes including sidecars. That inventory is historical: the archives were deleted on December 9 and 10, as described in [Legacy archive removal](#legacy-archive-removal). The disabled legacy job remains the rollback configuration. Re-enabling it creates fresh vzdump archives from that point on and restores none of the deleted history. To roll back, disable `nightly-pbs-guests` and `weekly-pbs-normandy`, then enable `nightly-all-guests` with `pvesh set /cluster/backup/<job-id> --enabled <0|1>`. Recheck `pvesh get /cluster/backup` before the next 02:30 run.
 
 VM 202 has a rebuildable LUKS system disk. The incremental test reported 2.6 GiB dirty after 83 minutes, and ciphertext compresses poorly. Weekly system-disk snapshots reduce how many versions of those changed blocks stay live. The other disk is excluded with `backup=0`, and `normandy-backup.timer` separately captures application data daily. The namespace gives VM 202 its own retention policy while keeping chunk deduplication datastore-wide.
 
@@ -147,7 +148,57 @@ The earlier restore of VM 108 to VMID 9108 on proxmox-a also completed its 16 Gi
 - Move `pbs-vm` to a dedicated NAS export restricted to the two PVE node IPs. Homelab currently has write and delete access to the image through the parent export.
 - The last successful phone delivery was November 23, 2026. Phone delivery repair is outside this rollout.
 
-## Backblaze B2 plan
+## Backblaze B2 offsite copy
+
+The B2 copy went live on December 10, 2026. It deviates from the plan below in one way. A dedicated bucket and a key scoped to it needed a B2 master key, and none was available, so Igor decided to reuse the existing bucket. Datastore `pve-b2` keeps every object under the `pve-b2/` prefix of `igor-offsite-backup`, next to the application backups in `apps/` and `data/`.
+
+**Security consequence:** PBS VM 109 holds homelab's existing bucket-wide application key. Anyone with root on VM 109 can therefore read, overwrite or delete the application backups under `apps/` and `data/`, not only PBS objects. The bucket's 30-day hidden-version retention helps recover from ordinary overwrites and soft deletions, such as a mistaken `rclone sync`. It gives no guaranteed recovery window against a compromised key. The key has `deleteFiles`, which permanently deletes individual file versions regardless of the lifecycle rule.
+
+To remove the risk, create a dedicated bucket and a key restricted to it in the B2 console. Both need a master key. Then migrate the datastore: either create a new S3 datastore on the new bucket and reseed it from `pve` with a fresh sync job, or copy the `pve-b2/` objects server-side and re-register the datastore with `--reuse-datastore true` against the new bucket. Replacing the endpoint secret alone does not move the data. Remove the old `pve-b2/` objects only after the new copy passes a restore drill.
+
+Do not run a bucket-root `rclone sync`, `purge` or `cleanup` against this shared bucket. Cleanup permanently removes hidden versions, including those of other prefixes.
+
+| Setting | Value |
+|---|---|
+| S3 endpoint ID | `backblaze` |
+| Endpoint | `s3.{{region}}.backblazeb2.com`, region `us-east-005`, path-style addressing |
+| Provider quirk | `skip-if-none-match-header` |
+| Credentials | the `b2` remote in homelab's `~/.config/rclone/rclone.conf` (`account` is the access key, `key` the secret) |
+| Bucket and prefix | `igor-offsite-backup`, `pve-b2/` |
+| Local cache | 64 GiB ext4 `LABEL=pbs-b2-cache` at `/srv/pbs-b2-cache`, VM 109 `scsi2` on proxmox-a `tank` with `backup=0` |
+| Sync job | `pve-to-b2`, local pull from `pve`, `--encrypted-only true`, `--verified-only false`, `--remove-vanished false`, daily 06:00 |
+| Retention | `pve-b2-retention` daily 07:30 (seven daily, four weekly, root namespace), `pve-b2-normandy-retention` Sunday 07:45 (four weekly, three monthly, `normandy`) |
+| GC and verify | GC Sunday 09:00. `pve-b2-verify` on the first of each month at 10:00, re-verifying after 30 days |
+
+The proxmox-a thin pool (`local-lvm`) is overcommitted, so the cache disk lives on `tank`. The bucket's only lifecycle rule deletes hidden versions 30 days after hiding and never hides current files. Objects that PBS GC deletes therefore stay billable for 30 days. `homelab-b2-guard` checks weekly only that some rule exists, that no rule hides current files by age, and that every rule deletes hidden versions eventually. It would not flag a shorter retention period or a rule narrowed to one prefix.
+
+### Reattach `pve-b2` on a fresh PBS
+
+Use this when VM 109 and its cache are lost, for example together with the NAS datastore.
+
+1. Fence the old PBS. Confirm that VM 109 is powered off or destroyed and cannot start again, because two PBS instances must never write to the same S3 datastore.
+2. Install PBS 4.2 or later on the replacement. Provision a fresh, empty persistent cache volume of at least 64 GiB. Format it as ext4 and mount it by label or UUID at `/srv/pbs-b2-cache` with an `/etc/fstab` entry. Give `backup:backup` ownership of the mount point.
+3. Recreate the endpoint with the settings in the table above. Take the access key and secret from the `b2` section of the offsite bundle's `rclone.conf`:
+   `proxmox-backup-manager s3 endpoint create backblaze --endpoint 's3.{{region}}.backblazeb2.com' --region us-east-005 --path-style true --provider-quirks skip-if-none-match-header --access-key <account> --secret-key <key>`
+4. Re-register the datastore under the exact name `pve-b2`:
+   `proxmox-backup-manager datastore create pve-b2 /srv/pbs-b2-cache --backend type=s3,client=backblaze,bucket=igor-offsite-backup --reuse-datastore true --overwrite-in-use true`
+   Use `--overwrite-in-use true` only after step 1. It takes over the in-use marker that the lost server left in the bucket.
+5. Create restore credentials with access to `/datastore/pve-b2`. A token's effective permissions are the intersection of its own ACLs and its user's, so grant the role to both. For example, give `DatastoreReader` on `/datastore/pve-b2` to both `pve@pbs` and `pve@pbs!cluster`. The NAS-only recovery above grants only `/datastore/pve`, which does not authorize B2 restores.
+6. Read the replacement server's TLS fingerprint with `proxmox-backup-manager cert info` over a trusted connection. The escrowed fingerprint belongs to the lost server.
+7. On a PVE node, add a PBS storage for datastore `pve-b2` with that fingerprint, the token and `--encryption-key` pointing at `pbs-guests.enc` from `pbs-recovery.tar.age`. Restore VM 202 through a second storage with `--namespace normandy`. Remove `hostpci*` and `usb*` entries from a restored config before starting it on different hardware.
+
+### B2 seed and restore drill
+
+The seed started at 18:48 Pacific on December 9 and pulled 204.577 GiB in 103,426 chunks at an average 7.558 MiB/s, about 7.7 hours. It finished `TASK OK`. B2 then held 100,217 objects and 213,299,356,139 bytes under `pve-b2/`. The second run on December 10 pulled the 02:30 snapshots, 12.175 GiB in 10,869 chunks at 6.304 MiB/s, and also finished `TASK OK`. Both namespaces arrived: 15 groups in the root namespace and VM 202 in `normandy`. Every source snapshot is encrypted, so `--encrypted-only` skipped nothing.
+
+The drill used a temporary PVE storage `pbs-b2-drill` on proxmox-a with the `pbs-guests` client key. It also used a temporary `DatastoreReader` grant on `/datastore/pve-b2` for both `pve@pbs` and its `cluster` token, because a token's permissions are the intersection of its own ACLs and its user's. The drill restored to `tank` with `--unique 1`, then removed the NICs before boot.
+
+- **LXC 104** (`2026-12-09T20:02:19Z`, 1.08 GB) restored to CT 991 in 180 seconds. It booted with only loopback and an inert `tailscale0`.
+- **VM 101, homelab** (`2026-12-09T19:59:30Z`, 192 GiB disk) restored to VM 990. It read 206,158,430,208 bytes in 1,810.54 s (108.59 MB/s) with 16 parallel chunk fetches. The restored config also carried VM 101's `hostpci0` iGPU passthrough, which blocks start while VM 101 holds the device. Remove `hostpci*` and `usb*` entries from a drill copy before starting it. The QEMU agent then reported Debian 12, kernel 6.1.0-58-amd64 and hostname `homelab`, with only `lo` and an unconnected `nebula1`.
+
+Both guests, the temporary storage, its copied key and the temporary ACLs were removed afterwards. A full recovery of the largest VM from B2 therefore takes about half an hour on the home connection. The daily schedule was enabled after the drill.
+
+### Original plan
 
 Use a private B2 bucket and a scoped application key for a second, native S3-backed PBS datastore, `pve-b2`. Keep `pve` on the NAS for local restores. PBS 4.2 supports the S3 backend. Provision a dedicated 64 GiB ext4 cache volume. Configure `s3.<region>.backblazeb2.com` in PBS with the bucket's region and path-style addressing. Give the key list, read, write and delete access for that bucket. Enable `listAllBucketNames` if the endpoint's bucket discovery needs it. If B2 rejects conditional PUT requests, enable `skip-if-none-match-header` for this endpoint. [B2 app-key documentation](https://www.backblaze.com/docs/cloud-storage-s3-compatible-app-keys), [PBS Backblaze compatibility patch](https://lore.proxmox.com/all/20250806160129.649607-1-c.ebner%40proxmox.com/)
 
@@ -169,4 +220,8 @@ An rclone copy of the filesystem datastore is a workable fallback only from a co
 At the requested budgeting rate, multiply stored decimal TB by $6 per month. Backblaze posts $6.95/TB-month with the first 10 GB free. [Backblaze pricing](https://www.backblaze.com/cloud-storage/pricing)
  Superseded versions and retained points affect the bill. The two measured sets total 213.30 GB of apparent datastore data, about $1.28/month at $6/TB or $1.48/month at $6.95/TB. The eleven-point short-interval scenario is 287.66 GB apparent, about $1.73 or $2.00/month respectively. Use the B2 usage meter for the actual bill. [PBS S3 datastore documentation](https://pbs.proxmox.com/docs/storage.html#datastores-with-s3-backend)
 
-The rollout created no B2 bucket, sync job or upload. Keep the legacy NAS images until the B2 recovery drill and at least one full NAS retention cycle pass, unless space is needed earlier. To reclaim space after that, review the original snapshot inventory and remove only explicitly approved legacy generations after preserving any images needed for rollback. The PVE host-configuration backup is a separate recovery path.
+The original PBS rollout created no B2 bucket, sync job or upload. The B2 copy above replaced that state on December 10.
+
+### Legacy archive removal
+
+Igor approved removing the legacy vzdump archives on December 9, 2026. That day, 160 of the 176 legacy archives were removed with `pvesm free`, keeping the newest archive for each guest. The remaining newest archives were removed on December 10, after the B2 restore drill passed. Only VM 109's `weekly-nas-pbs-os` archives remain on `nas-backup`. The disabled `nightly-all-guests` job therefore no longer has archives to roll back to. A rollback to vzdump now starts from a fresh full backup. The NAS reported the freed space about a day later. Usage on the 44 TB pool fell from 30,752 GiB to 28,661 GiB. The PVE host-configuration backup is a separate recovery path.

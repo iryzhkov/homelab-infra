@@ -176,6 +176,27 @@ Do these in order. Each step depends on the one before it.
 5. **Recover Proxmox guest backups.** If the PBS datastore survived, use
    `pbs-recovery.tar.age` to recover its client encryption key and TLS pin.
    Follow `homelab-infra/docs/pbs.md` to reopen the datastore and restore guests.
+   If the NAS datastore is gone too, the encrypted guest backups are in B2 under
+   `igor-offsite-backup/pve-b2/`. The full procedure is "Reattach pve-b2 on a
+   fresh PBS" in `homelab-infra/docs/pbs.md`. In short:
+   - Make sure the old PBS (VM 109) is off for good. Two PBS servers must never
+     write to the same datastore.
+   - On a fresh PBS 4.2+, mount an empty ext4 cache of at least 64 GiB at
+     `/srv/pbs-b2-cache`, owned by `backup:backup`.
+   - Create the endpoint, taking `account` and `key` from the `b2` section
+     of rclone.conf:
+     `proxmox-backup-manager s3 endpoint create backblaze --endpoint
+     's3.{{region}}.backblazeb2.com' --region us-east-005 --path-style true
+     --provider-quirks skip-if-none-match-header --access-key <account>
+     --secret-key <key>`
+   - Register the datastore under the exact name `pve-b2`:
+     `proxmox-backup-manager datastore create pve-b2 /srv/pbs-b2-cache
+     --backend type=s3,client=backblaze,bucket=igor-offsite-backup
+     --reuse-datastore true --overwrite-in-use true`
+   - Grant the restoring user and its token access on `/datastore/pve-b2`.
+     Granting it on `/datastore/pve` alone is not enough.
+   - Pin the new server's own TLS fingerprint, not the escrowed one.
+   - Restore using the client key from `pbs-recovery.tar.age`.
 
 6. **Bring services back.** The repository's playbooks deploy the stacks; the
    databases in this payload seed the small ones, and the rest come from B2:
