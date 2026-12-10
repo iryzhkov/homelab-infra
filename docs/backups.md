@@ -7,6 +7,7 @@ Application and guest backups run on separate schedules. The Proxmox job and res
 | Hourly | Vaultwarden and Actual Budget, one consistent snapshot per database | every hour | `apps/homelab/backups/sqlite`, `rclone sync` |
 | Daily | InfluxDB, a full `influx backup` archive | 00:40 | `apps/homelab/backups/influxdb`, `rclone sync` |
 | Weekly | a check that the bucket's lifecycle rule is still sane | Sunday 03:20 | one API call |
+| Daily, PBS | encrypted Proxmox guest backups, synced by PBS VM 109 from its NAS datastore | 06:00 Pacific | `pve-b2/`, native PBS S3 datastore, see [Proxmox guest backups](pbs.md#backblaze-b2-offsite-copy) |
 | Daily, normandy | Immich's Postgres dump and a tar of `~/app` | 01:30 on normandy, shipped 06:40 by homelab | `/mnt/backup/normandy` on the NAS, then `apps/normandy`, `rclone copy` |
 | Hourly, Swarm workers | the stateful Swarm stacks: SQLite snapshots, `pg_dump -Fc`, file mirrors | every hour, on the worker holding the stack | `<pool>/snapshots`, the other worker's `<pool>/peer-snapshots`, then `apps/<worker>/swarm` from homelab, `rclone sync` |
 | Twice weekly | everything else: `~/app`, `~/apps`, `~/cv-site`, the Immich library and black-pearl's NAS trees, homelab's own Postgres dumps (`homelab-pg-dump`, `roles/backup/tasks/pg_dump.yml`, which replaced the hand-written `pg_backup.sh` on 2026-10-02) | Mondays and Thursdays, 01:30–06:00 | various, `rclone copy`, still in cron |
