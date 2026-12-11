@@ -1,0 +1,16 @@
+[Unit]
+Description=Repair the OpenViking published port once the Swarm is unlocked and has a leader
+After=docker.service
+PartOf=docker.service
+
+[Service]
+# Not a oneshot: the unlock can be hours away and must not hold up the boot.
+Type=exec
+ExecStart=/usr/local/sbin/openviking-ingress-check openviking_openviking 1933
+# No automatic restart: the script forces at most one update, and a port that
+# still refuses after it should show up as a failed unit rather than loop.
+Restart=no
+
+[Install]
+# Runs after every daemon start, so a Docker upgrade is covered as well as a reboot.
+WantedBy=docker.service

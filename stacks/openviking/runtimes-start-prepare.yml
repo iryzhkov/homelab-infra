@@ -32,3 +32,37 @@
   become: true
   changed_when: ov_runtimes_start_script is changed or ov_runtimes_start_unit is changed
   when: not ansible_check_mode
+
+# The OpenViking service can come back healthy with a published port that refuses
+# connections. This unit probes the port after every daemon start and force-updates
+# the service once if it refuses. It acts only on the node that runs the task.
+- name: Install the ingress check
+  ansible.builtin.copy:
+    src: "{{ swarm_stack_src }}/files/openviking-ingress-check"
+    dest: /usr/local/sbin/openviking-ingress-check
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  register: ov_ingress_check_script
+
+- name: Install the ingress check unit
+  ansible.builtin.copy:
+    src: "{{ swarm_stack_src }}/files/openviking-ingress-check.service"
+    dest: /etc/systemd/system/openviking-ingress-check.service
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: ov_ingress_check_unit
+
+# Running it now is harmless: a port that answers ends the check without a change.
+- name: Enable the ingress check and run it now
+  ansible.builtin.systemd_service:
+    name: openviking-ingress-check.service
+    daemon_reload: true
+    enabled: true
+    state: started
+  become: true
+  changed_when: ov_ingress_check_script is changed or ov_ingress_check_unit is changed
+  when: not ansible_check_mode
