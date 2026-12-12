@@ -23,8 +23,11 @@ description: Second edge reverse proxy, VM 108 on proxmox-b
 qemu_guest_agent: true
 docker_install: true
 
-# The unused ml-orchestrator credential was retired on 2026-10-05.
-fleet_ssh_authorized: []
+# The unused ml-orchestrator credential was retired on 2026-10-05. normandy's
+# docker-update-sweep updates this host's Traefik, as it does public-api's
+# (added 2026-12-12; before that this edge stayed on whatever image it had).
+fleet_ssh_authorized:
+  - docker-update-sweep
 
 stacks:
   # No routes: the routes are declared once, on public-api, and every edge_proxy

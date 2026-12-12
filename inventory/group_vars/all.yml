@@ -163,6 +163,15 @@ fleet_ssh_keys:
     comment: "normandy (t3-steward coordinator)"
     key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKm/OEz7CglgwvsF+vH0KgzkNzLsGuT5Tw9Qd7B3L+yc"
     from: "192.168.70.234"
+  # The same general key, used by docker-update-sweep on normandy to run
+  # docker-update on public-api-b (2026-12-12). It cannot carry a forced
+  # command: the sweep pipes the updater script into `bash -s`. normandy
+  # reaches public-api-b by its fleet_ssh_peers alias, over the mesh
+  # (10.42.0.7), or over the LAN from its VLAN 70 address.
+  docker-update-sweep:
+    comment: "normandy (docker-update-sweep)"
+    key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKm/OEz7CglgwvsF+vH0KgzkNzLsGuT5Tw9Qd7B3L+yc"
+    from: "192.168.70.234,10.42.0.7"
   # homelab's pull of the car certificate (docs/car-tls.md): generated on
   # homelab on 2026-11-22 by roles/car_tls as /var/lib/car-tls-pull/id_ed25519,
   # owned by pirene, and able only to print the exported bundle.
