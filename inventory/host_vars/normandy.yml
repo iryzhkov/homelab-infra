@@ -10,6 +10,14 @@ observability_gpu_owners:
 # The unused ml-orchestrator credential was retired on 2026-10-05.
 fleet_ssh_authorized: []
 
+# docker-update-sweep runs here and reaches its remote hosts by name. homelab
+# and public-api have hand-written entries in ~/.ssh/config that predate this
+# role; public-api-b is declared here (2026-12-12). Its host key is not
+# managed (see roles/fleet_ssh): it was added to known_hosts by hand after
+# checking it against the key read through the guest agent.
+fleet_ssh_peers:
+  - public-api-b
+
 # The drift check runs here too: three stacks, and the feed client was
 # already installed.
 drift_check_enabled: true

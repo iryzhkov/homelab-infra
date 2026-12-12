@@ -173,6 +173,9 @@ Declared since 2026-09-06 in `fleet_ssh_keys` and each host's
 `fleet_ssh_authorized`, applied by `playbooks/ssh.yml`. homelab's key is
 authorised on normandy and public-api, restricted with `from="192.168.70.223"`,
 and homelab reaches both by name through a managed block in its `~/.ssh/config`.
+Since 2026-12-12 normandy's key is also authorised on public-api-b
+(`docker-update-sweep`, from normandy's VLAN 70 and mesh addresses), and normandy
+reaches it as `public-api-b`, so the Docker update sweep covers both edge proxies.
 
 Worth recording because it caused a wrong conclusion earlier: homelab could
 already reach normandy. The probe that said otherwise connected as `iryzhkov`,
