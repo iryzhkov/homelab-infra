@@ -52,6 +52,8 @@ class FakeAPI:
         if path == "qualityprofile":
             return [{"id": 7, "name": PROFILE}]
         if path.startswith("command/"):
+            if self.status is None:
+                raise MODULE["NotFound"]("API request failed: HTTP 404")
             return {"status": self.status}
         raise AssertionError(path)
 
@@ -90,6 +92,17 @@ class FavoriteTests(unittest.TestCase):
         self.assertEqual(run(self.apis, self.path, True, 2)["processed"], 0)
         self.assertTrue(all(not i["monitored"] for i in self.apis["radarr"].library))
         self.assertEqual(len([w for w in self.apis["radarr"].writes if w[0] == "command"]), 4)
+
+    def test_forgotten_command_frees_its_slot_without_repeating(self):
+        self.assertEqual(run(self.apis, self.path, True, 2)["processed"], 2)
+        self.apis["radarr"].status = None
+        self.assertEqual(run(self.apis, self.path, True, 2)["processed"], 2)
+        state = json.loads(self.path.read_text())
+        expired = [e for e in state["titles"].values() if e.get("commandExpired")]
+        self.assertEqual(len(expired), 2)
+        self.assertTrue(all(e["phase"] == "complete" for e in expired))
+        searched = [w[2]["movieIds"][0] for w in self.apis["radarr"].writes if w[0] == "command"]
+        self.assertEqual(sorted(searched), [1, 2, 3, 4])
 
     def test_ambiguous_dispatch_does_not_retry(self):
         self.apis["radarr"].fail_dispatch = True

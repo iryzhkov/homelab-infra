@@ -33,6 +33,9 @@ leaves a `dispatching` record and does not automatically repeat the search.
 Reconcile it against the corresponding *arr command history, then record its
 commandId and queued phase or reset to profile-updated only after proving no command
 was accepted. A failed search is also retained for operator review.
+Sonarr and Radarr forget commands on restart and after their history cleanup;
+a queued record whose command now answers 404 is marked complete with
+`commandExpired: true` instead of failing every later run.
 
 Inspect with `journalctl -u emby-favorite-upgrades.service` and
 `sudo /usr/local/sbin/emby-favorite-upgrades` (read-only queue preview).
