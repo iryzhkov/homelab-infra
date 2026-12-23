@@ -18,6 +18,10 @@ import xml.etree.ElementTree as ET
 PROFILE = "Favorites - UHD + Original"
 
 
+class NotFound(RuntimeError):
+    """The service answered 404 for the requested resource."""
+
+
 class API:
     def __init__(self, base, key, header="X-Api-Key"):
         self.base, self.key, self.header = base.rstrip("/"), key, header
@@ -31,7 +35,8 @@ class API:
                 content = response.read()
                 return json.loads(content) if content else None
         except urllib.error.HTTPError as error:
-            raise RuntimeError("API request failed: HTTP " + str(error.code)) from None
+            kind = NotFound if error.code == 404 else RuntimeError
+            raise kind("API request failed: HTTP " + str(error.code)) from None
         except urllib.error.URLError:
             raise RuntimeError("API request failed: connection error") from None
 
@@ -193,7 +198,15 @@ def run(apis, state_path, apply, limit):
             # An uncertain acceptance may still be running; reserve its slot.
             active += 1
         if entry["phase"] == "queued":
-            status = apis[entry["app"]].call("command/" + str(entry["commandId"]))["status"]
+            try:
+                status = apis[entry["app"]].call("command/" + str(entry["commandId"]))["status"]
+            except NotFound:
+                # Sonarr and Radarr forget commands on restart and after their
+                # history cleanup. The search was accepted and is no longer
+                # running, so it no longer holds a slot; it is never repeated.
+                entry["phase"] = "complete"
+                entry["commandExpired"] = True
+                continue
             if status in ("queued", "started"):
                 active += 1
             elif status == "completed":
